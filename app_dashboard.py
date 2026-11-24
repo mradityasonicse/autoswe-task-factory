@@ -152,7 +152,7 @@ if run_button:
                 "task_id": req.task_id,
                 "title": req.title,
                 "archetype": req.archetype.value,
-                "target_file": sol.target_file,
+                "target_file": req.target_file,
                 "test_file_path": sol.test_file_path,
                 "patch_diff": sol.patch_diff,
                 "test_code": sol.test_code,
@@ -182,6 +182,26 @@ with tab1:
             })
         st.table(table_rows)
         st.success("🎉 All tasks satisfied all 3 validation conditions and conform to the SWE-bench Verified specification!")
+
+        with st.expander("🔍 Inspect Task Details, Patch Diffs & Generated PRs", expanded=True):
+            task_titles = [f"{t['req'].task_id}: {t['req'].title}" for t in st.session_state["generated_tasks"]]
+            selected_idx = st.selectbox("Choose Task to Inspect", range(len(task_titles)), format_func=lambda i: task_titles[i])
+            selected_task = st.session_state["generated_tasks"][selected_idx]
+
+            col_left, col_right = st.columns([1, 1])
+            with col_left:
+                st.markdown("#### 📝 Requirement (`instruction.md`)")
+                st.markdown(selected_task["req"].instruction_md)
+
+            with col_right:
+                st.markdown("#### 🔍 Reference Implementation (`solution/patch.diff`)")
+                st.code(selected_task["sol"].patch_diff, language="diff")
+
+                st.markdown("#### 🧪 Test Suite (`tests/test_solution.py`)")
+                st.code(selected_task["sol"].test_code, language="python")
+
+            st.markdown("#### 📋 Generated Pull Request (GitHub Markdown)")
+            st.markdown(selected_task["pr_markdown"])
     else:
         st.info("Click **'Run Task Factory Pipeline'** in the sidebar to synthesize and verify tasks live!")
 
