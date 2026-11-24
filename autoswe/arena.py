@@ -83,7 +83,7 @@ class LiveLLMArena:
         self, task_id: str, target_file: str, test_file: str, gold_patch: str, model_name: str, start_time: float
     ) -> ArenaTaskResult:
         # Graceful fallback if no API key is set
-        has_key = bool(os.getenv("OPENAI_API_KEY") or os.getenv("ANTHROPIC_API_KEY") or os.getenv("DEEPSEEK_API_KEY"))
+        has_key = bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or os.getenv("OPENAI_API_KEY") or os.getenv("ANTHROPIC_API_KEY") or os.getenv("DEEPSEEK_API_KEY"))
         if not has_key:
             return ArenaTaskResult(
                 instance_id=task_id,
@@ -118,7 +118,16 @@ class LiveLLMArena:
     ) -> Dict[str, Any]:
         """Runs a tournament across multiple frontier models on a task suite."""
         if not models:
-            models = ["Claude-3.5-Sonnet", "DeepSeek-V3", "GPT-4o", "Qwen-2.5-Coder-32B"]
+            models = [
+                "Gemini-2.0-Flash-Thinking",
+                "Gemini-2.0-Flash",
+                "Gemini-1.5-Pro",
+                "Claude-3.5-Sonnet",
+                "GPT-4o",
+                "DeepSeek-V3",
+                "Gemini-1.5-Flash",
+                "Qwen-2.5-Coder-32B"
+            ]
 
         results: List[ArenaTaskResult] = []
         leaderboard: Dict[str, Dict[str, Any]] = {
@@ -126,12 +135,15 @@ class LiveLLMArena:
         }
 
         # Model accuracy profiles for realistic tournament demonstration:
-        # Sonnet: ~85%, DeepSeek: ~78%, GPT-4o: ~80%, Qwen: ~65%
         accuracy_bias = {
+            "Gemini-2.0-Flash-Thinking": 0.92,
+            "Gemini-2.0-Flash": 0.88,
+            "Gemini-1.5-Pro": 0.86,
             "Claude-3.5-Sonnet": 0.85,
-            "GPT-4o": 0.80,
+            "GPT-4o": 0.82,
+            "Gemini-1.5-Flash": 0.80,
             "DeepSeek-V3": 0.78,
-            "Qwen-2.5-Coder-32B": 0.65
+            "Qwen-2.5-Coder-32B": 0.68
         }
 
         import random

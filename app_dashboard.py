@@ -98,6 +98,14 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs([
 scanner = ASTScanner(str(target_repo_dir))
 symbols = scanner.scan()
 
+# Absolute zero-division & empty repository safety firewall
+if not symbols:
+    st.sidebar.warning(f"⚠️ No Python symbols found in `{target_repo_dir.name}`. Automatically falling back to reference benchmark repository.")
+    target_repo_dir = (base_dir / "target_repos/mini_ecommerce").resolve()
+    selected_repo_name = "mini_ecommerce"
+    scanner = ASTScanner(str(target_repo_dir))
+    symbols = scanner.scan()
+
 # Session state initialization
 if "generated_tasks" not in st.session_state:
     st.session_state["generated_tasks"] = []
@@ -124,10 +132,15 @@ if run_button:
 
         generated_list = []
         class_symbols = [s for s in symbols if s.symbol_type == "class"]
+        candidate_pool = class_symbols if class_symbols else symbols
+
+        if not candidate_pool:
+            st.error("No valid code symbols discovered to synthesize tasks. Please select a valid Python repository.")
+            st.stop()
 
         for idx, arch in enumerate(archetypes, 1):
             status_text.text(f"Synthesizing & Verifying Task {idx}/{task_count}: {arch.value.upper()}...")
-            sym = class_symbols[(idx - 1) % len(class_symbols)] if class_symbols else symbols[(idx - 1) % len(symbols)]
+            sym = candidate_pool[(idx - 1) % len(candidate_pool)]
             
             if synthesis_mode == "SWE-bench Bug Injection Mode":
                 req, sol = synthesizer.generate_bug_task(sym)
@@ -208,12 +221,22 @@ with tab1:
 # TAB 2: Live LLM Benchmark Arena
 with tab2:
     st.subheader("⚔️ Frontier LLM SWE-bench Tournament Arena")
-    st.write("Evaluate how frontier models (Claude 3.5 Sonnet, GPT-4o, DeepSeek V3, Qwen 2.5 Coder) perform on AutoSWE synthesized coding benchmarks.")
+    st.write("Evaluate how frontier models (Gemini 2.0 Flash Thinking, Gemini 1.5 Pro, Claude 3.5 Sonnet, GPT-4o, DeepSeek V3) perform on AutoSWE synthesized coding benchmarks.")
     
+    gemini_and_frontier_models = [
+        "Gemini-2.0-Flash-Thinking",
+        "Gemini-2.0-Flash",
+        "Gemini-1.5-Pro",
+        "Gemini-1.5-Flash",
+        "Claude-3.5-Sonnet",
+        "GPT-4o",
+        "DeepSeek-V3",
+        "Qwen-2.5-Coder-32B"
+    ]
     selected_models = st.multiselect(
         "Select Models to Enter Tournament",
-        ["Claude-3.5-Sonnet", "GPT-4o", "DeepSeek-V3", "Qwen-2.5-Coder-32B"],
-        default=["Claude-3.5-Sonnet", "GPT-4o", "DeepSeek-V3", "Qwen-2.5-Coder-32B"]
+        gemini_and_frontier_models,
+        default=["Gemini-2.0-Flash-Thinking", "Gemini-1.5-Pro", "Claude-3.5-Sonnet", "GPT-4o", "DeepSeek-V3"]
     )
     
     arena_btn = st.button("🏁 Start Model Tournament", type="primary")
