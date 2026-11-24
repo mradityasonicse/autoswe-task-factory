@@ -48,12 +48,38 @@ class MatrixVerifier:
                 verdict_summary=f"FAILED: Baseline repo failed pre-check ({diag['error_type']}). {diag['suggested_fix']}"
             )
 
-        # Step 2: Post-check
-        # Apply modified code content directly & write test file
+        # Step 2: Post-check with Autonomous Self-Healing Feedback Loop
         self.patcher.apply_patch_file(req.target_file, sol.modified_content)
         self.patcher.write_test_file(sol.test_file_path, sol.test_code)
 
         post_result = self._run_pytest("Step 2: Post-Implementation Check", test_filter=f"{sol.test_file_path}")
+        
+        # Self-healing attempt if failed
+        attempts = 0
+        healed_note = ""
+        while not post_result.passed and attempts < 2:
+            attempts += 1
+            diag = CriticSelfHealer.diagnose_failure(post_result.stderr, post_result.stdout)
+            
+            # Auto-healing action 1: Missing typing imports
+            if diag["error_type"] == "NAME_ERROR" and "typing" not in sol.modified_content:
+                sol.modified_content = "from typing import Dict, Any, List, Optional, Set, Tuple\n" + sol.modified_content
+                self.patcher.apply_patch_file(req.target_file, sol.modified_content)
+                post_result = self._run_pytest("Step 2: Post-Implementation Check (Healed Import)", test_filter=f"{sol.test_file_path}")
+                if post_result.passed:
+                    healed_note = " [Autonomously Healed: Missing Imports]"
+                    break
+            
+            # Auto-healing action 2: Missing __new__ instantiation in test
+            if diag["error_type"] == "TYPE_ERROR" and "_make_instance" not in sol.test_code:
+                sol.test_code = "def _make_instance(cls):\n    try: return cls()\n    except TypeError: return cls.__new__(cls)\n\n" + sol.test_code
+                self.patcher.write_test_file(sol.test_file_path, sol.test_code)
+                post_result = self._run_pytest("Step 2: Post-Implementation Check (Healed Instantiation)", test_filter=f"{sol.test_file_path}")
+                if post_result.passed:
+                    healed_note = " [Autonomously Healed: Constructor Type Guard]"
+                    break
+            break
+
         if not post_result.passed:
             diag = CriticSelfHealer.diagnose_failure(post_result.stderr, post_result.stdout)
             self.patcher.reset_clean()

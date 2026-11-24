@@ -1,0 +1,15 @@
+version: '3.8'
+
+services:
+  autoswe-dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: autoswe_task_factory
+    ports:
+      - "8501:8501"
+    environment:
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - ./output_tasks:/app/output_tasks
+    restart: unless-stopped
