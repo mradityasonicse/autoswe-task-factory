@@ -22,3 +22,4 @@ wheels/
 .pytest_cache/
 output_tasks/
 .streamlit/
+workspace_repos/
