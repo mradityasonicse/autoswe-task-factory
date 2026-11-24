@@ -39,7 +39,8 @@ st.sidebar.header("⚙️ Factory Controls")
 repo_options = {
     "Mini E-Commerce API": "target_repos/mini_ecommerce",
     "Data Pipeline Engine": "target_repos/data_pipeline_engine",
-    "Secure Auth Vault": "target_repos/secure_auth_vault"
+    "Secure Auth Vault": "target_repos/secure_auth_vault",
+    "Algorithmic Graph Service": "target_repos/algorithmic_graph_service"
 }
 selected_repo_name = st.sidebar.selectbox("Select Target Repository", list(repo_options.keys()))
 repo_rel_path = repo_options[selected_repo_name]
@@ -118,8 +119,8 @@ if run_button:
         progress_bar = st.progress(0)
         status_text = st.empty()
 
-        synthesizer = TaskSynthesizer(str(base_dir / "target_repos" / "mini_ecommerce"))
-        verifier = MatrixVerifier(str(base_dir / "target_repos" / "mini_ecommerce"))
+        synthesizer = TaskSynthesizer(str(target_repo_dir))
+        verifier = MatrixVerifier(str(target_repo_dir))
         packager = SWEPackager(str(base_dir / "output_tasks"))
 
         archetypes = [
@@ -139,7 +140,7 @@ if run_button:
             # Execute 3-step matrix
             val_report = verifier.verify_task(req, sol)
             
-            pkg_path = packager.export_package(req, sol, val_report, repo_name="mini_ecommerce")
+            pkg_path = packager.export_package(req, sol, val_report, repo_name=target_repo_dir.name)
             pr_markdown = GitPRAutomator.generate_pr_markdown(req.model_dump(), val_report.model_dump())
 
             generated_list.append({
