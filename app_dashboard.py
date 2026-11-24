@@ -132,9 +132,10 @@ if run_button:
 
         generated_list = []
 
+        class_symbols = [s for s in symbols if s.symbol_type == "class"]
         for idx, arch in enumerate(archetypes, 1):
             status_text.text(f"Synthesizing & Verifying Task {idx}/{task_count}: {arch.value.upper()}...")
-            sym = symbols[min(idx, len(symbols)-1)]
+            sym = class_symbols[(idx - 1) % len(class_symbols)] if class_symbols else symbols[(idx - 1) % len(symbols)]
             req, sol = synthesizer.generate_task(sym, arch)
             
             # Execute 3-step matrix

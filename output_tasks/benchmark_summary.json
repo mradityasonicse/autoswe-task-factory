@@ -1,34 +1,20 @@
 {
-  "total_tasks_generated": 4,
-  "total_verified": 4,
+  "total_tasks_generated": 2,
+  "total_verified": 2,
   "packages": [
     {
-      "task_id": "task_051f7176",
+      "task_id": "task_b53051ec",
       "archetype": "feature_addition",
-      "title": "Implement Promotional Voucher Support in ShoppingCart",
+      "title": "Extend GraphService with Dynamic Tagging and Metadata Tracking",
       "verification_status": "VERIFIED",
-      "package_path": "C:\\Users\\OMEN\\autoswe-task-factory\\output_tasks\\task_051f7176"
+      "package_path": "C:\\Users\\OMEN\\autoswe-task-factory\\output_tasks\\task_b53051ec"
     },
     {
-      "task_id": "task_4d946922",
+      "task_id": "task_1797c862",
       "archetype": "edge_case_bug_fix",
-      "title": "Fix Inventory Partial Allocation and Atomic Reservation Edge Case",
+      "title": "Fix Safe Reset and Boundary State Handling in GraphService",
       "verification_status": "VERIFIED",
-      "package_path": "C:\\Users\\OMEN\\autoswe-task-factory\\output_tasks\\task_4d946922"
-    },
-    {
-      "task_id": "task_18e1d6a9",
-      "archetype": "data_validation",
-      "title": "Enforce Strict SKU Format and Category Validation on CartItem",
-      "verification_status": "VERIFIED",
-      "package_path": "C:\\Users\\OMEN\\autoswe-task-factory\\output_tasks\\task_18e1d6a9"
-    },
-    {
-      "task_id": "task_864abfc6",
-      "archetype": "perf_optimization",
-      "title": "Add High-Volume Tiered Discount Calculator with Cache",
-      "verification_status": "VERIFIED",
-      "package_path": "C:\\Users\\OMEN\\autoswe-task-factory\\output_tasks\\task_864abfc6"
+      "package_path": "C:\\Users\\OMEN\\autoswe-task-factory\\output_tasks\\task_1797c862"
     }
   ]
 }

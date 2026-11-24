@@ -116,8 +116,9 @@ def run_pipeline(repo_path: str, count: int, output_dir: str):
     for i, arch in enumerate(archetypes, 1):
         console.print(f"\n[bold yellow]──► Processing Task {i}/{len(archetypes)}: {arch.value.upper()} ──[/bold yellow]")
         
-        # Pick symbol
-        sym = symbols[min(i, len(symbols)-1)]
+        # Pick viable class symbol
+        class_symbols = [s for s in symbols if s.symbol_type == "class"]
+        sym = class_symbols[(i - 1) % len(class_symbols)] if class_symbols else symbols[(i - 1) % len(symbols)]
         
         # Synthesize
         with console.status(f"[bold cyan]Synthesizing requirement & reference patch...", spinner="arc"):
