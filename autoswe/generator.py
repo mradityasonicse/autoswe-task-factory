@@ -2,21 +2,35 @@ import os
 import uuid
 from pathlib import Path
 from typing import Dict, Any, Optional, Tuple, List
-from .models import TaskArchetype, TaskRequirement, TaskSolution, CodeSymbol
+from .models import TaskArchetype, TaskRequirement, TaskSolution, CodeSymbol, ValidationMatrixReport
 from .patcher import CodePatcher
 from .ast_mutator import UniversalASTMutator
 from .bug_injector import BugInjectionEngine, BugCategory
 from .multi_file_mutator import MultiFileASTMutator
+from .llm_generator import GeminiTaskSynthesizer
 
 class TaskSynthesizer:
-    """Synthesizes realistic software engineering tasks across multiple archetypes and multi-file scopes."""
+    """Synthesizes realistic software engineering tasks across multiple archetypes, multi-file scopes,
+    and real-time live LLM (Gemini) generation with autonomous self-healing.
+    """
 
-    def __init__(self, repo_dir: str):
+    def __init__(self, repo_dir: str, api_key: Optional[str] = None, model: str = "gemini-2.0-flash"):
         self.repo_dir = Path(repo_dir).resolve()
+        self.api_key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        self.model = model
         self.patcher = CodePatcher(repo_dir)
         self.ast_mutator = UniversalASTMutator(repo_dir)
         self.bug_injector = BugInjectionEngine(repo_dir)
         self.multi_file_mutator = MultiFileASTMutator(repo_dir)
+        self.gemini_synthesizer = GeminiTaskSynthesizer(repo_dir, api_key=self.api_key, model=self.model)
+
+    def generate_llm_task(
+        self,
+        symbol: CodeSymbol,
+        archetype: TaskArchetype = TaskArchetype.FEATURE_ADDITION
+    ) -> Tuple[TaskRequirement, TaskSolution, ValidationMatrixReport, Dict[str, Any]]:
+        """Synthesizes a realistic task using Google Gemini with autonomous self-healing."""
+        return self.gemini_synthesizer.synthesize_task(symbol, archetype)
 
     def generate_bug_task(self, symbol: CodeSymbol, category: str = BugCategory.BOUNDARY_CONDITION) -> Tuple[TaskRequirement, TaskSolution]:
         """Synthesizes a realistic bug-fixing benchmark task (SWE-bench bug replication)."""
