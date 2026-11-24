@@ -65,10 +65,23 @@ class CodePatcher:
         return True
 
     def reset_clean(self) -> bool:
-        """Hard resets the repository to clean HEAD state."""
+        """Safely resets the target repository directory without touching outside files."""
         try:
-            subprocess.run(["git", "reset", "--hard", "HEAD"], cwd=str(self.repo_dir), stdin=subprocess.DEVNULL, capture_output=True)
-            subprocess.run(["git", "clean", "-fd"], cwd=str(self.repo_dir), stdin=subprocess.DEVNULL, capture_output=True)
+            # Revert tracked modifications inside repo_dir only
+            subprocess.run(
+                ["git", "checkout", "HEAD", "--", "."],
+                cwd=str(self.repo_dir),
+                stdin=subprocess.DEVNULL,
+                capture_output=True
+            )
+            # Clean up generated task test files
+            tests_dir = self.repo_dir / "tests"
+            if tests_dir.exists():
+                for p in tests_dir.glob("test_task_*.py"):
+                    try:
+                        p.unlink()
+                    except Exception:
+                        pass
             return True
         except Exception:
             return False

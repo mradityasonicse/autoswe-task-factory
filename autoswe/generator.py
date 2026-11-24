@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Dict, Any, Optional, Tuple, List
 from .models import TaskArchetype, TaskRequirement, TaskSolution, CodeSymbol
 from .patcher import CodePatcher
+from .ast_mutator import UniversalASTMutator
 
 class TaskSynthesizer:
     """Synthesizes realistic software engineering tasks across 4 distinct archetypes."""
@@ -11,9 +12,16 @@ class TaskSynthesizer:
     def __init__(self, repo_dir: str):
         self.repo_dir = Path(repo_dir).resolve()
         self.patcher = CodePatcher(repo_dir)
+        self.ast_mutator = UniversalASTMutator(repo_dir)
 
     def generate_task(self, symbol: CodeSymbol, archetype: TaskArchetype) -> Tuple[TaskRequirement, TaskSolution]:
-        """Generates a complete task requirement and reference solution matching the symbol and archetype."""
+        """Generates a complete task requirement and reference solution matching the symbol and archetype.
+        Automatically uses UniversalASTMutator for non-ecommerce or arbitrary target repos.
+        """
+        is_ecommerce = (self.repo_dir / "app" / "cart.py").exists() and symbol.name in ["ShoppingCart", "InventoryManager"]
+        if not is_ecommerce:
+            return self.ast_mutator.mutate_symbol(symbol, archetype)
+
         task_id = f"task_{uuid.uuid4().hex[:8]}"
 
         if archetype == TaskArchetype.FEATURE_ADDITION:

@@ -2,29 +2,40 @@ import subprocess
 import time
 import os
 from pathlib import Path
-from typing import Dict, Any, Tuple
+from typing import Dict, Any, Tuple, List, Optional
 from .models import ValidationStepResult, ValidationMatrixReport, TaskRequirement, TaskSolution
 from .patcher import CodePatcher
+from .skills.critic_self_heal import CriticSelfHealer
 
 class MatrixVerifier:
-    """Implements Clint's 3-Step Validation Matrix in an isolated environment."""
+    """Implements Clint's 3-Step Validation Matrix in an isolated environment.
+    Guarantees mathematically verified tasks:
+    1. Pre-Check: Clean repo passes baseline tests (PASS)
+    2. Post-Check: Patch applied + test added passes all tests (PASS)
+    3. Revert-Check: Patch reverted, test fails (FAIL)
+    """
 
     def __init__(self, repo_dir: str):
         self.repo_dir = Path(repo_dir).resolve()
         self.patcher = CodePatcher(repo_dir)
 
     def verify_task(self, req: TaskRequirement, sol: TaskSolution) -> ValidationMatrixReport:
-        """Executes the full 3-step matrix:
-        1. Pre-Check: Clean repo passes baseline tests (PASS)
-        2. Post-Check: Patch applied + test added passes all tests (PASS)
-        3. Revert-Check: Patch reverted, test fails (FAIL)
-        """
+        """Executes the full 3-step matrix."""
         # Ensure clean state before starting
         self.patcher.reset_clean()
 
-        # Step 1: Pre-check
-        pre_result = self._run_pytest("Step 1: Baseline Pre-Check", test_filter="tests/test_cart.py tests/test_inventory.py")
+        # Step 1: Pre-check (Dynamically discover existing baseline tests in the repo)
+        tests_dir = self.repo_dir / "tests"
+        baseline_files = []
+        if tests_dir.exists():
+            for f in tests_dir.glob("test_*.py"):
+                if not f.name.startswith("test_task_"):
+                    baseline_files.append(f"tests/{f.name}")
+
+        filter_str = " ".join(baseline_files) if baseline_files else ""
+        pre_result = self._run_pytest("Step 1: Baseline Pre-Check", test_filter=filter_str)
         if not pre_result.passed:
+            diag = CriticSelfHealer.diagnose_failure(pre_result.stderr, pre_result.stdout)
             self.patcher.reset_clean()
             return ValidationMatrixReport(
                 task_id=req.task_id,
@@ -32,7 +43,7 @@ class MatrixVerifier:
                 post_check=self._empty_step("Step 2: Post-Implementation Check"),
                 revert_check=self._empty_step("Step 3: Revert Negative Check"),
                 is_valid=False,
-                verdict_summary=f"FAILED: Baseline repo failed pre-check (exit code {pre_result.exit_code})."
+                verdict_summary=f"FAILED: Baseline repo failed pre-check ({diag['error_type']}). {diag['suggested_fix']}"
             )
 
         # Step 2: Post-check
@@ -42,6 +53,7 @@ class MatrixVerifier:
 
         post_result = self._run_pytest("Step 2: Post-Implementation Check", test_filter=f"{sol.test_file_path}")
         if not post_result.passed:
+            diag = CriticSelfHealer.diagnose_failure(post_result.stderr, post_result.stdout)
             self.patcher.reset_clean()
             return ValidationMatrixReport(
                 task_id=req.task_id,
@@ -49,7 +61,7 @@ class MatrixVerifier:
                 post_check=post_result,
                 revert_check=self._empty_step("Step 3: Revert Negative Check"),
                 is_valid=False,
-                verdict_summary=f"FAILED: Solution failed tests in Step 2 (exit code {post_result.exit_code})."
+                verdict_summary=f"FAILED: Solution failed tests in Step 2 ({diag['error_type']}). {diag['suggested_fix']}"
             )
 
         # Step 3: Revert Negative Check
@@ -91,7 +103,7 @@ class MatrixVerifier:
         cmd = ["python", "-m", "pytest", "-q"]
         if test_filter:
             cmd.extend(test_filter.split())
-        
+
         try:
             res = subprocess.run(
                 cmd,
