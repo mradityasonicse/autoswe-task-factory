@@ -55,7 +55,7 @@ class SWEPackager:
             "acceptance_criteria": req.acceptance_criteria,
             "test_file_path": sol.test_file_path,
             "FAIL_TO_PASS": [f"{sol.test_file_path}::test_{req.task_id}"],
-            "PASS_TO_PASS": ["tests/test_cart.py", "tests/test_inventory.py"],
+            "PASS_TO_PASS": [f"tests/baseline_test_{repo_name}.py"],
             "verification_status": "VERIFIED" if val_report.is_valid else "FAILED",
             "execution_times": {
                 "pre_check_sec": val_report.pre_check.execution_time_sec,
@@ -73,7 +73,11 @@ class SWEPackager:
         with open(summary_path, "w", encoding="utf-8") as f:
             json.dump({
                 "total_tasks_generated": len(packages),
-                "total_verified": sum(1 for p in packages if p.get("verification_status") == "VERIFIED"),
+                "total_verified": sum(1 for p in packages if p.get("is_verified", False) or p.get("verification_status") == "VERIFIED"),
                 "packages": packages
             }, f, indent=2)
         return summary_path
+
+    def export_benchmark_summary(self, packages: List[Dict[str, Any]]) -> Path:
+        """Alias for export_summary for SWE-bench verified benchmark exports."""
+        return self.export_summary(packages)

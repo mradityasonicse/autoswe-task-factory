@@ -20,7 +20,28 @@ class CodePatcher:
             tofile=f"b/{file_rel_path}",
             lineterm=""
         )
-        return "\n".join(diff) + "\n"
+        git_header = f"diff --git a/{file_rel_path} b/{file_rel_path}\n"
+        return git_header + "\n".join(diff) + "\n"
+
+    def generate_diff(self, file_rel_path: str, original_content: str, modified_content: str) -> str:
+        """Alias for create_unified_diff."""
+        return self.create_unified_diff(file_rel_path, original_content, modified_content)
+
+    def apply_patch(self, patch_diff: str) -> bool:
+        """Applies a unified diff patch to the repository."""
+        if not patch_diff or not patch_diff.strip():
+            return True
+        try:
+            res = subprocess.run(
+                ["git", "apply", "--whitespace=nowarn"],
+                input=patch_diff,
+                cwd=str(self.repo_dir),
+                capture_output=True,
+                text=True
+            )
+            return res.returncode == 0
+        except Exception:
+            return False
 
     def apply_patch_file(self, target_rel_path: str, new_content: str) -> bool:
         """Writes the modified content directly to the target file in repo."""
@@ -77,11 +98,12 @@ class CodePatcher:
             # Clean up generated task test files
             tests_dir = self.repo_dir / "tests"
             if tests_dir.exists():
-                for p in tests_dir.glob("test_task_*.py"):
-                    try:
-                        p.unlink()
-                    except Exception:
-                        pass
+                for pat in ["test_task_*.py", "test_bugfix_*.py", "test_multifile_*.py"]:
+                    for p in tests_dir.glob(pat):
+                        try:
+                            p.unlink()
+                        except Exception:
+                            pass
             return True
         except Exception:
             return False

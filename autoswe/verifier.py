@@ -31,7 +31,7 @@ class MatrixVerifier:
         baseline_files = []
         if tests_dir.exists():
             for f in tests_dir.glob("test_*.py"):
-                if not f.name.startswith("test_task_"):
+                if not any(f.name.startswith(pfx) for pfx in ["test_task_", "test_bugfix_", "test_multifile_"]):
                     baseline_files.append(f"tests/{f.name}")
 
         filter_str = " ".join(baseline_files) if baseline_files else ""
@@ -49,7 +49,10 @@ class MatrixVerifier:
             )
 
         # Step 2: Post-check with Autonomous Self-Healing Feedback Loop
-        self.patcher.apply_patch_file(req.target_file, sol.modified_content)
+        if "+" in req.target_file:
+            self.patcher.apply_patch(sol.patch_diff)
+        else:
+            self.patcher.apply_patch_file(req.target_file, sol.modified_content)
         self.patcher.write_test_file(sol.test_file_path, sol.test_code)
 
         post_result = self._run_pytest("Step 2: Post-Implementation Check", test_filter=f"{sol.test_file_path}")
@@ -94,7 +97,11 @@ class MatrixVerifier:
 
         # Step 3: Revert Negative Check
         # Revert the code change, KEEP the test file
-        self.patcher.revert_file(req.target_file)
+        if "+" in req.target_file:
+            for tf in req.target_file.split("+"):
+                self.patcher.revert_file(tf.strip())
+        else:
+            self.patcher.revert_file(req.target_file)
         revert_run = self._run_pytest("Step 3: Revert Negative Check", test_filter=f"{sol.test_file_path}")
 
         # In Step 3, the test MUST FAIL to prove the test is not a dummy/tautology!

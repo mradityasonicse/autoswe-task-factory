@@ -5,14 +5,26 @@ from typing import Dict, Any, Optional, Tuple, List
 from .models import TaskArchetype, TaskRequirement, TaskSolution, CodeSymbol
 from .patcher import CodePatcher
 from .ast_mutator import UniversalASTMutator
+from .bug_injector import BugInjectionEngine, BugCategory
+from .multi_file_mutator import MultiFileASTMutator
 
 class TaskSynthesizer:
-    """Synthesizes realistic software engineering tasks across 4 distinct archetypes."""
+    """Synthesizes realistic software engineering tasks across multiple archetypes and multi-file scopes."""
 
     def __init__(self, repo_dir: str):
         self.repo_dir = Path(repo_dir).resolve()
         self.patcher = CodePatcher(repo_dir)
         self.ast_mutator = UniversalASTMutator(repo_dir)
+        self.bug_injector = BugInjectionEngine(repo_dir)
+        self.multi_file_mutator = MultiFileASTMutator(repo_dir)
+
+    def generate_bug_task(self, symbol: CodeSymbol, category: str = BugCategory.BOUNDARY_CONDITION) -> Tuple[TaskRequirement, TaskSolution]:
+        """Synthesizes a realistic bug-fixing benchmark task (SWE-bench bug replication)."""
+        return self.bug_injector.inject_bug_task(symbol, category)
+
+    def generate_multi_file_task(self, file_a: str, symbol_a: CodeSymbol, file_b: str, symbol_b: CodeSymbol) -> Tuple[TaskRequirement, TaskSolution]:
+        """Synthesizes a cross-module multi-file contract integration task."""
+        return self.multi_file_mutator.synthesize_cross_module_task(file_a, symbol_a, file_b, symbol_b)
 
     def generate_task(self, symbol: CodeSymbol, archetype: TaskArchetype) -> Tuple[TaskRequirement, TaskSolution]:
         """Generates a complete task requirement and reference solution matching the symbol and archetype.

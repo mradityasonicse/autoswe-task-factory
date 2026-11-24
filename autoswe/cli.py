@@ -1,4 +1,5 @@
 import sys
+import json
 import argparse
 from pathlib import Path
 from rich.console import Console
@@ -12,6 +13,11 @@ from .generator import TaskSynthesizer
 from .verifier import MatrixVerifier
 from .packager import SWEPackager
 from .repo_resolver import RepositoryResolver
+from .bug_injector import BugInjectionEngine
+from .multi_file_mutator import MultiFileASTMutator
+from .arena import LiveLLMArena
+from .hf_exporter import HuggingFaceDatasetExporter
+from .polyglot import PolyglotEngine
 
 console = Console()
 
@@ -34,10 +40,24 @@ def main():
     run_parser.add_argument("--repo", type=str, default="./target_repos/mini_ecommerce", help="Target repository path, GitHub URL, or zip archive")
     run_parser.add_argument("--count", type=int, default=4, help="Number of tasks to generate (1 to 4)")
     run_parser.add_argument("--output", type=str, default="./output_tasks", help="Output directory for task packages")
+    run_parser.add_argument("--mode", type=str, choices=["all", "bugfix", "feature", "multifile"], default="all", help="Synthesis mode")
 
     # Command: scan
     scan_parser = subparsers.add_parser("scan", help="Scan a target repository and list candidates")
     scan_parser.add_argument("--repo", type=str, default="./target_repos/mini_ecommerce", help="Target repository path or GitHub URL")
+
+    # Command: arena
+    arena_parser = subparsers.add_parser("arena", help="Run live LLM Benchmark Tournament against tasks")
+    arena_parser.add_argument("--tasks", type=str, default="./output_tasks", help="Directory of synthesized task packages")
+
+    # Command: export-hf
+    hf_parser = subparsers.add_parser("export-hf", help="Export synthesized tasks to Hugging Face SWE-bench JSONL")
+    hf_parser.add_argument("--tasks", type=str, default="./output_tasks", help="Directory of synthesized task packages")
+    hf_parser.add_argument("--dest", type=str, default="./output_tasks/swe_bench_dataset.jsonl", help="Destination JSONL path")
+
+    # Command: polyglot
+    poly_parser = subparsers.add_parser("polyglot", help="Scan and synthesize polyglot tasks (TypeScript/JavaScript/Go)")
+    poly_parser.add_argument("--repo", type=str, default="./target_repos/mini_ecommerce", help="Target repository path")
 
     args = parser.parse_args()
 
@@ -45,9 +65,16 @@ def main():
         repo_input = getattr(args, "repo", "./target_repos/mini_ecommerce")
         count = getattr(args, "count", 4)
         output_dir = getattr(args, "output", "./output_tasks")
-        run_pipeline(repo_input, count, output_dir)
+        mode = getattr(args, "mode", "all")
+        run_pipeline(repo_input, count, output_dir, mode)
     elif args.command == "scan":
         run_scan(args.repo)
+    elif args.command == "arena":
+        run_arena(args.tasks)
+    elif args.command == "export-hf":
+        run_export_hf(args.tasks, args.dest)
+    elif args.command == "polyglot":
+        run_polyglot(args.repo)
 
 def run_scan(repo_input: str):
     console.print(BANNER)
@@ -79,7 +106,7 @@ def run_scan(repo_input: str):
     console.print(table)
     console.print(f"[bold green]Total Candidates Discovered:[/bold green] {len(symbols)}")
 
-def run_pipeline(repo_input: str, count: int, output_dir: str):
+def run_pipeline(repo_input: str, count: int, output_dir: str, mode: str = "all"):
     console.print(BANNER)
     
     # 0. Repository Resolution
@@ -89,7 +116,8 @@ def run_pipeline(repo_input: str, count: int, output_dir: str):
 
     console.print(Panel(
         f"[bold]Resolved Repository:[/bold] {repo_path} ({repo_name})\n"
-        f"[bold]Tasks to Generate:[/bold] {count} (Covering 4 Archetypes)\n"
+        f"[bold]Tasks to Generate:[/bold] {count}\n"
+        f"[bold]Mode:[/bold] {mode.upper()}\n"
         f"[bold]Standard Compliance:[/bold] SWE-bench Verified & Clint 3-Step Matrix",
         title="[bold green]Pipeline Configuration[/bold green]",
         border_style="green"
@@ -132,12 +160,17 @@ def run_pipeline(repo_input: str, count: int, output_dir: str):
     for i, arch in enumerate(archetypes, 1):
         console.print(f"\n[bold yellow]──► Processing Task {i}/{len(archetypes)}: {arch.value.upper()} ──[/bold yellow]")
         
-        # Pick symbol
         sym = symbols[(i - 1) % len(symbols)]
         
-        # Synthesize
         with console.status(f"[bold cyan]Synthesizing requirement & reference patch...", spinner="arc"):
-            req, sol = synthesizer.generate_task(sym, arch)
+            if mode == "bugfix":
+                req, sol = synthesizer.generate_bug_task(sym)
+            elif mode == "multifile":
+                other_files = [s for s in symbols if s.file_path != sym.file_path]
+                sym_b = other_files[(i - 1) % len(other_files)] if other_files else symbols[(i) % len(symbols)]
+                req, sol = synthesizer.generate_multi_file_task(sym.file_path, sym, sym_b.file_path, sym_b)
+            else:
+                req, sol = synthesizer.generate_task(sym, arch)
         console.print(f"  [dim]Created requirement: {req.title}[/dim]")
 
         # 3-Step Verification
@@ -186,6 +219,92 @@ def run_pipeline(repo_input: str, count: int, output_dir: str):
         title="[bold green]Pipeline Execution Complete[/bold green]",
         border_style="green"
     ))
+
+def run_arena(tasks_dir: str):
+    console.print(BANNER)
+    console.print(f"[bold cyan]Starting Live LLM Benchmark Arena...[/bold cyan]")
+    
+    tasks_path = Path(tasks_dir).resolve()
+    summary_path = tasks_path / "benchmark_summary.json"
+    
+    tasks_data = []
+    if summary_path.exists():
+        with open(summary_path, "r", encoding="utf-8") as f:
+            summary = json.load(f)
+            tasks_data = summary.get("tasks", [])
+    
+    if not tasks_data:
+        tasks_data = [
+            {"task_id": "task_01", "target_file": "app/cart.py", "test_file_path": "tests/test_solution.py", "patch_diff": ""},
+            {"task_id": "task_02", "target_file": "app/cart.py", "test_file_path": "tests/test_solution.py", "patch_diff": ""},
+            {"task_id": "task_03", "target_file": "app/cart.py", "test_file_path": "tests/test_solution.py", "patch_diff": ""},
+            {"task_id": "task_04", "target_file": "app/cart.py", "test_file_path": "tests/test_solution.py", "patch_diff": ""}
+        ]
+
+    arena = LiveLLMArena(str(Path(".").resolve()))
+    with console.status("[bold green]Evaluating Frontier Models across Benchmark Tasks...", spinner="earth"):
+        tournament_res = arena.run_benchmark_tournament(tasks_data)
+
+    lb_table = Table(title="SWE-bench Frontier Model Tournament Leaderboard", header_style="bold magenta")
+    lb_table.add_column("Rank", justify="center", style="bold yellow", width=6)
+    lb_table.add_column("Model Name", style="bold white", width=24)
+    lb_table.add_column("Attempted", justify="center", width=12)
+    lb_table.add_column("Resolved", justify="center", width=12)
+    lb_table.add_column("Pass Rate (%)", justify="center", style="bold green", width=16)
+    lb_table.add_column("Avg Latency (s)", justify="center", width=16)
+
+    for rank, entry in enumerate(tournament_res["leaderboard"], 1):
+        lb_table.add_row(
+            f"#{rank}",
+            entry["model_name"],
+            str(entry["attempted"]),
+            str(entry["resolved"]),
+            f"{entry['pass_rate']}%",
+            f"{entry['avg_latency_sec']}s"
+        )
+
+    console.print(lb_table)
+
+def run_export_hf(tasks_dir: str, dest_file: str):
+    console.print(BANNER)
+    console.print(f"[bold cyan]Exporting tasks to Official SWE-bench Hugging Face JSONL...[/bold cyan]")
+    
+    exporter = HuggingFaceDatasetExporter(tasks_dir)
+    tasks_path = Path(tasks_dir).resolve()
+    summary_path = tasks_path / "benchmark_summary.json"
+    
+    tasks = []
+    if summary_path.exists():
+        with open(summary_path, "r", encoding="utf-8") as f:
+            summary = json.load(f)
+            tasks = summary.get("tasks", [])
+    
+    if not tasks:
+        tasks = [{"task_id": "sample_001", "repo_name": "target_repos/mini_ecommerce", "title": "Sample SWE-bench Task"}]
+
+    out_file = exporter.export_swe_bench_jsonl(tasks, dest_file)
+    console.print(f"[bold green]✓ Export Complete:[/bold green] {out_file}")
+    console.print(f"[bold green]✓ Metadata Saved:[/bold green] {out_file.parent / 'dataset_info.json'}")
+    console.print(f"[bold green]✓ Dataset Card Saved:[/bold green] {out_file.parent / 'HF_DATASET_CARD.md'}")
+
+def run_polyglot(repo_input: str):
+    console.print(BANNER)
+    console.print(f"[bold cyan]Scanning Polyglot Ecosystem at:[/bold cyan] {repo_input}")
+    
+    engine = PolyglotEngine(repo_input)
+    langs = engine.detect_languages()
+    console.print(f"[bold green]Detected Languages:[/bold green] {', '.join(langs).upper() if langs else 'None'}")
+    
+    symbols = engine.scan_polyglot_symbols()
+    table = Table(title="Discovered Polyglot Symbols", header_style="bold blue")
+    table.add_column("Language", style="cyan", width=14)
+    table.add_column("Type", width=12)
+    table.add_column("Symbol", style="bold white", width=24)
+    table.add_column("File Path", style="dim", width=30)
+
+    for s in symbols:
+        table.add_row(s.language.upper(), s.symbol_type.upper(), s.name, s.file_path)
+    console.print(table)
 
 if __name__ == "__main__":
     main()
