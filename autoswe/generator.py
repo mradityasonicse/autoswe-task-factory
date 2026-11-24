@@ -18,7 +18,7 @@ class TaskSynthesizer:
         """Generates a complete task requirement and reference solution matching the symbol and archetype.
         Automatically uses UniversalASTMutator for non-ecommerce or arbitrary target repos.
         """
-        is_ecommerce = (self.repo_dir / "app" / "cart.py").exists() and symbol.name in ["ShoppingCart", "InventoryManager"]
+        is_ecommerce = (self.repo_dir / "app" / "cart.py").exists()
         if not is_ecommerce:
             return self.ast_mutator.mutate_symbol(symbol, archetype)
 
