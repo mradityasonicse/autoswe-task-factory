@@ -36,16 +36,39 @@ st.markdown('<div class="sub-header">Innodata AI Hackathon 2026 • Track 1 Offi
 
 # Sidebar
 st.sidebar.header("⚙️ Factory Controls")
-repo_options = {
-    "Mini E-Commerce API": "target_repos/mini_ecommerce",
-    "Data Pipeline Engine": "target_repos/data_pipeline_engine",
-    "Secure Auth Vault": "target_repos/secure_auth_vault",
-    "Algorithmic Graph Service": "target_repos/algorithmic_graph_service"
-}
-selected_repo_name = st.sidebar.selectbox("Select Target Repository", list(repo_options.keys()))
-repo_rel_path = repo_options[selected_repo_name]
+repo_mode = st.sidebar.radio("Target Repository Source", ["Pre-bundled Benchmark Repos", "Custom GitHub URL / Local Path"])
+
 base_dir = Path(__file__).parent.resolve()
-target_repo_dir = (base_dir / repo_rel_path).resolve()
+from autoswe.repo_resolver import RepositoryResolver
+
+if repo_mode == "Pre-bundled Benchmark Repos":
+    repo_options = {
+        "Mini E-Commerce API": "target_repos/mini_ecommerce",
+        "Data Pipeline Engine": "target_repos/data_pipeline_engine",
+        "Secure Auth Vault": "target_repos/secure_auth_vault",
+        "Algorithmic Graph Service": "target_repos/algorithmic_graph_service"
+    }
+    selected_repo_name = st.sidebar.selectbox("Select Target Repository", list(repo_options.keys()))
+    repo_rel_path = repo_options[selected_repo_name]
+    target_repo_dir = (base_dir / repo_rel_path).resolve()
+else:
+    custom_input = st.sidebar.text_input(
+        "Enter Git URL or Local Folder",
+        value="https://github.com/pallets/click.git",
+        help="Paste any GitHub repository HTTPS link or a local folder path."
+    )
+    if custom_input:
+        resolver = RepositoryResolver(str(base_dir / "workspace_repos"))
+        try:
+            target_repo_dir, selected_repo_name = resolver.resolve(custom_input)
+            st.sidebar.success(f"✓ Resolved: {selected_repo_name}")
+        except Exception as e:
+            st.sidebar.error(f"Resolution failed: {e}")
+            target_repo_dir = (base_dir / "target_repos/mini_ecommerce").resolve()
+            selected_repo_name = "mini_ecommerce"
+    else:
+        target_repo_dir = (base_dir / "target_repos/mini_ecommerce").resolve()
+        selected_repo_name = "mini_ecommerce"
 
 task_count = st.sidebar.slider("Number of Diverse Tasks to Synthesize", min_value=1, max_value=4, value=4)
 run_button = st.sidebar.button("🚀 Run Task Factory Pipeline", type="primary", use_container_width=True)

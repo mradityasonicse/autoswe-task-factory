@@ -6,6 +6,7 @@ from typing import Dict, Any, Tuple, List, Optional
 from .models import ValidationStepResult, ValidationMatrixReport, TaskRequirement, TaskSolution
 from .patcher import CodePatcher
 from .skills.critic_self_heal import CriticSelfHealer
+from .env_detector import EnvironmentDetector
 
 class MatrixVerifier:
     """Implements Clint's 3-Step Validation Matrix in an isolated environment.
@@ -18,6 +19,7 @@ class MatrixVerifier:
     def __init__(self, repo_dir: str):
         self.repo_dir = Path(repo_dir).resolve()
         self.patcher = CodePatcher(repo_dir)
+        self.env_detector = EnvironmentDetector(repo_dir)
 
     def verify_task(self, req: TaskRequirement, sol: TaskSolution) -> ValidationMatrixReport:
         """Executes the full 3-step matrix."""
@@ -104,10 +106,17 @@ class MatrixVerifier:
         if test_filter:
             cmd.extend(test_filter.split())
 
+        # Configure PYTHONPATH from EnvironmentDetector
+        env_meta = self.env_detector.inspect()
+        env = os.environ.copy()
+        current_pp = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = f"{env_meta['pythonpath_env']}{os.pathsep}{current_pp}" if current_pp else env_meta['pythonpath_env']
+
         try:
             res = subprocess.run(
                 cmd,
                 cwd=str(self.repo_dir),
+                env=env,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
