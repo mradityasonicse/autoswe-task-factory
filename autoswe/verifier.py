@@ -1,0 +1,132 @@
+import subprocess
+import time
+import os
+from pathlib import Path
+from typing import Dict, Any, Tuple
+from .models import ValidationStepResult, ValidationMatrixReport, TaskRequirement, TaskSolution
+from .patcher import CodePatcher
+
+class MatrixVerifier:
+    """Implements Clint's 3-Step Validation Matrix in an isolated environment."""
+
+    def __init__(self, repo_dir: str):
+        self.repo_dir = Path(repo_dir).resolve()
+        self.patcher = CodePatcher(repo_dir)
+
+    def verify_task(self, req: TaskRequirement, sol: TaskSolution) -> ValidationMatrixReport:
+        """Executes the full 3-step matrix:
+        1. Pre-Check: Clean repo passes baseline tests (PASS)
+        2. Post-Check: Patch applied + test added passes all tests (PASS)
+        3. Revert-Check: Patch reverted, test fails (FAIL)
+        """
+        # Ensure clean state before starting
+        self.patcher.reset_clean()
+
+        # Step 1: Pre-check
+        pre_result = self._run_pytest("Step 1: Baseline Pre-Check", test_filter="tests/test_cart.py tests/test_inventory.py")
+        if not pre_result.passed:
+            self.patcher.reset_clean()
+            return ValidationMatrixReport(
+                task_id=req.task_id,
+                pre_check=pre_result,
+                post_check=self._empty_step("Step 2: Post-Implementation Check"),
+                revert_check=self._empty_step("Step 3: Revert Negative Check"),
+                is_valid=False,
+                verdict_summary=f"FAILED: Baseline repo failed pre-check (exit code {pre_result.exit_code})."
+            )
+
+        # Step 2: Post-check
+        # Apply modified code content directly & write test file
+        self.patcher.apply_patch_file(req.target_file, sol.modified_content)
+        self.patcher.write_test_file(sol.test_file_path, sol.test_code)
+
+        post_result = self._run_pytest("Step 2: Post-Implementation Check", test_filter=f"{sol.test_file_path}")
+        if not post_result.passed:
+            self.patcher.reset_clean()
+            return ValidationMatrixReport(
+                task_id=req.task_id,
+                pre_check=pre_result,
+                post_check=post_result,
+                revert_check=self._empty_step("Step 3: Revert Negative Check"),
+                is_valid=False,
+                verdict_summary=f"FAILED: Solution failed tests in Step 2 (exit code {post_result.exit_code})."
+            )
+
+        # Step 3: Revert Negative Check
+        # Revert the code change, KEEP the test file
+        self.patcher.revert_file(req.target_file)
+        revert_run = self._run_pytest("Step 3: Revert Negative Check", test_filter=f"{sol.test_file_path}")
+
+        # In Step 3, the test MUST FAIL to prove the test is not a dummy/tautology!
+        revert_passed_expected_failure = (not revert_run.passed) and (revert_run.exit_code != 0)
+
+        # Clean up temporary test file and reset
+        self.patcher.reset_clean()
+
+        is_valid = pre_result.passed and post_result.passed and revert_passed_expected_failure
+        verdict = (
+            "VERIFIED: 100% Valid Task Package! (Pre: PASS, Post: PASS, Revert: EXPECTED FAIL)"
+            if is_valid
+            else "FAILED: Test did not fail after reverting code patch (Test was ineffective or tautological)."
+        )
+
+        return ValidationMatrixReport(
+            task_id=req.task_id,
+            pre_check=pre_result,
+            post_check=post_result,
+            revert_check=ValidationStepResult(
+                step_name="Step 3: Revert Negative Check",
+                passed=revert_passed_expected_failure,
+                exit_code=revert_run.exit_code,
+                stdout=revert_run.stdout,
+                stderr=revert_run.stderr,
+                execution_time_sec=revert_run.execution_time_sec
+            ),
+            is_valid=is_valid,
+            verdict_summary=verdict
+        )
+
+    def _run_pytest(self, step_name: str, test_filter: str = "") -> ValidationStepResult:
+        start_t = time.time()
+        cmd = ["python", "-m", "pytest", "-q"]
+        if test_filter:
+            cmd.extend(test_filter.split())
+        
+        try:
+            res = subprocess.run(
+                cmd,
+                cwd=str(self.repo_dir),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=30
+            )
+            elapsed = time.time() - start_t
+            return ValidationStepResult(
+                step_name=step_name,
+                passed=(res.returncode == 0),
+                exit_code=res.returncode,
+                stdout=res.stdout,
+                stderr=res.stderr,
+                execution_time_sec=round(elapsed, 3)
+            )
+        except Exception as e:
+            elapsed = time.time() - start_t
+            return ValidationStepResult(
+                step_name=step_name,
+                passed=False,
+                exit_code=999,
+                stdout="",
+                stderr=str(e),
+                execution_time_sec=round(elapsed, 3)
+            )
+
+    def _empty_step(self, name: str) -> ValidationStepResult:
+        return ValidationStepResult(
+            step_name=name,
+            passed=False,
+            exit_code=-1,
+            stdout="",
+            stderr="Step skipped due to previous failure",
+            execution_time_sec=0.0
+        )

@@ -1,0 +1,18 @@
+--- a/app/inventory.py
++++ b/app/inventory.py
+@@ -31,3 +31,15 @@
+             self._reserved[item_id] = current_res - count
+             return True
+         return False
++    def reserve_batch(self, allocations: Dict[str, int]) -> bool:
++        if not allocations:
++            return False
++        # Check all available first
++        for item_id, count in allocations.items():
++            if count <= 0 or self.get_available_stock(item_id) < count:
++                return False
++        # Apply all
++        for item_id, count in allocations.items():
++            self._reserved[item_id] = self._reserved.get(item_id, 0) + count
++        return True
++

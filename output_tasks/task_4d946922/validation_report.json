@@ -1,0 +1,29 @@
+{
+  "task_id": "task_4d946922",
+  "pre_check": {
+    "step_name": "Step 1: Baseline Pre-Check",
+    "passed": true,
+    "exit_code": 0,
+    "stdout": "......                                                                   [100%]\n6 passed in 0.02s\n",
+    "stderr": "",
+    "execution_time_sec": 0.36
+  },
+  "post_check": {
+    "step_name": "Step 2: Post-Implementation Check",
+    "passed": true,
+    "exit_code": 0,
+    "stdout": "..                                                                       [100%]\n2 passed in 0.01s\n",
+    "stderr": "",
+    "execution_time_sec": 0.346
+  },
+  "revert_check": {
+    "step_name": "Step 3: Revert Negative Check",
+    "passed": true,
+    "exit_code": 1,
+    "stdout": "FF                                                                       [100%]\n================================== FAILURES ===================================\n_______________ test_task_4d946922_atomic_reserve_batch_success _______________\n\n    def test_task_4d946922_atomic_reserve_batch_success():\n        inv = InventoryManager()\n        inv.set_stock(\"item_A\", 10)\n        inv.set_stock(\"item_B\", 5)\n    \n>       assert inv.reserve_batch({\"item_A\": 4, \"item_B\": 3}) is True\n               ^^^^^^^^^^^^^^^^^\nE       AttributeError: 'InventoryManager' object has no attribute 'reserve_batch'\n\ntests\\test_task_4d946922.py:9: AttributeError\n______________ test_task_4d946922_atomic_reserve_batch_rollback _______________\n\n    def test_task_4d946922_atomic_reserve_batch_rollback():\n        inv = InventoryManager()\n        inv.set_stock(\"item_A\", 10)\n        inv.set_stock(\"item_B\", 2)\n    \n        # item_B requires 5 which exceeds stock -> whole batch must fail\n>       assert inv.reserve_batch({\"item_A\": 5, \"item_B\": 5}) is False\n               ^^^^^^^^^^^^^^^^^\nE       AttributeError: 'InventoryManager' object has no attribute 'reserve_batch'\n\ntests\\test_task_4d946922.py:19: AttributeError\n=========================== short test summary info ===========================\nFAILED tests/test_task_4d946922.py::test_task_4d946922_atomic_reserve_batch_success\nFAILED tests/test_task_4d946922.py::test_task_4d946922_atomic_reserve_batch_rollback\n2 failed in 0.06s\n",
+    "stderr": "",
+    "execution_time_sec": 0.394
+  },
+  "is_valid": true,
+  "verdict_summary": "VERIFIED: 100% Valid Task Package! (Pre: PASS, Post: PASS, Revert: EXPECTED FAIL)"
+}

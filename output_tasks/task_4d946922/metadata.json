@@ -1,0 +1,28 @@
+{
+  "instance_id": "mini_ecommerce__task_4d946922",
+  "repo": "mini_ecommerce",
+  "base_commit": "master",
+  "archetype": "edge_case_bug_fix",
+  "title": "Fix Inventory Partial Allocation and Atomic Reservation Edge Case",
+  "target_file": "app/inventory.py",
+  "target_symbol": "InventoryManager",
+  "acceptance_criteria": [
+    "reserve_batch method exists",
+    "Atomic all-or-nothing stock reservation",
+    "No partial reservations on failure"
+  ],
+  "test_file_path": "tests/test_task_4d946922.py",
+  "FAIL_TO_PASS": [
+    "tests/test_task_4d946922.py::test_task_4d946922"
+  ],
+  "PASS_TO_PASS": [
+    "tests/test_cart.py",
+    "tests/test_inventory.py"
+  ],
+  "verification_status": "VERIFIED",
+  "execution_times": {
+    "pre_check_sec": 0.36,
+    "post_check_sec": 0.346,
+    "revert_check_sec": 0.394
+  }
+}

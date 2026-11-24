@@ -1,0 +1,14 @@
+--- a/app/pricing.py
++++ b/app/pricing.py
+@@ -14,3 +14,11 @@
+         if subtotal >= cls.FREE_SHIPPING_THRESHOLD:
+             return 0.0
+         return cls.STANDARD_SHIPPING_FEE
++    @classmethod
++    def calculate_tier_discount(cls, subtotal: float, tier: int) -> float:
++        if subtotal < 0:
++            raise ValueError("Subtotal cannot be negative")
++        rates = {1: 0.05, 2: 0.12, 3: 0.25}
++        rate = rates.get(tier, 0.0)
++        return round(subtotal * rate, 2)
++
