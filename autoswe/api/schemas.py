@@ -61,3 +61,10 @@ class CreateEvaluationRequest(BaseModel):
     agent: AgentMetadataInput
     candidate_patch_diff: str
     scoring_policy: str = "tests_v1"
+
+
+class CreateTrialRequest(BaseModel):
+    task_version_id: str
+    agent: AgentMetadataInput = Field(default_factory=lambda: AgentMetadataInput(name="candidate-agent", version="1.0"))
+    candidate_patch_diff: str = ""
+    step_patches: Dict[str, str] = Field(default_factory=dict)

@@ -82,6 +82,16 @@ def main():
     janitor_parser = subparsers.add_parser("janitor", help="Purge expired artifacts and temporary staging directories")
     janitor_parser.add_argument("--org", type=str, default="org_default", help="Organization ID")
 
+    # Command: harbor
+    harbor_parser = subparsers.add_parser("harbor", help="Synthesize, 3-gate verify, and export Harbor v0.25.x multi-step packages")
+    harbor_parser.add_argument("--repo", type=str, default="./target_repos/mini_ecommerce", help="Target repository path, Git URL, or zip")
+    harbor_parser.add_argument("--count", type=int, default=2, help="Number of Harbor packages to generate (1 to 4)")
+    harbor_parser.add_argument("--output", type=str, default="./output_tasks/harbor_packages", help="Output directory for Harbor packages")
+
+    # Command: lint
+    lint_parser = subparsers.add_parser("lint", help="Run the 20-point structural lint against a Harbor v0.25.x package")
+    lint_parser.add_argument("--path", required=True, type=str, help="Path to Harbor package directory")
+
     args = parser.parse_args()
 
     if not args.command or args.command == "run":
@@ -106,6 +116,10 @@ def main():
         run_eval_cli(args.task_version, args.patch, args.agent_name, args.agent_version, args.policy)
     elif args.command == "janitor":
         run_janitor_cli(args.org)
+    elif args.command == "harbor":
+        run_harbor_cli(args.repo, args.count, args.output)
+    elif args.command == "lint":
+        run_lint_cli(args.path)
 
 def run_scan(repo_input: str):
     console.print(BANNER)
@@ -453,6 +467,89 @@ def run_janitor_cli(org_id: str) -> None:
         f"[bold green]✓ Janitor complete:[/bold green] "
         f"deleted_records={res['deleted_records']}, deleted_blobs={res['deleted_blobs']}, cleaned_staging={res['cleaned_staging']}"
     )
+
+
+def run_harbor_cli(repo_input: str, count: int, output_dir: str) -> None:
+    from .env_detector import EnvironmentDetector
+    from .harbor import HarborPackager
+    from .quality_gates import ThreeGateEvaluator
+
+    console.print(BANNER)
+    resolved = RepositoryResolver().resolve_with_metadata(repo_input)
+    repo_path = resolved.snapshot_path
+    env_info = EnvironmentDetector(str(repo_path)).inspect()
+    symbols = ASTScanner(str(repo_path)).scan()
+    if not symbols:
+        console.print("[bold red]No viable symbols found.[/bold red]")
+        sys.exit(1)
+
+    synthesizer = TaskSynthesizer(str(repo_path))
+    verifier = MatrixVerifier(str(repo_path))
+    packager = HarborPackager(output_dir)
+    evaluator = ThreeGateEvaluator()
+
+    archetypes = [
+        TaskArchetype.FEATURE_ADDITION,
+        TaskArchetype.EDGE_CASE_BUG_FIX,
+        TaskArchetype.DATA_VALIDATION,
+        TaskArchetype.PERF_OPTIMIZATION,
+    ][: max(1, min(count, 4))]
+
+    tbl = Table(title="Harbor v0.25.x 3-Gate Verification Results", header_style="bold cyan")
+    tbl.add_column("Package")
+    tbl.add_column("Lint (Gate 1)", justify="center")
+    tbl.add_column("Oracle (Gate 2)", justify="center")
+    tbl.add_column("Judge (Gate 3)", justify="center")
+    tbl.add_column("Zip")
+
+    for i, arch in enumerate(archetypes):
+        sym = symbols[i % len(symbols)]
+        req, sol = synthesizer.generate_task(sym, arch)
+        val = verifier.verify_task(req, sol)
+        pkg_dir = packager.export_harbor_package(
+            req=req,
+            sol=sol,
+            repo_name=resolved.repo_name,
+            baseline_repository=resolved.sanitized_locator,
+            baseline_commit=resolved.commit_sha,
+            primary_language=env_info.get("primary_language", "python"),
+            test_framework=env_info.get("test_framework", "pytest"),
+            regression_command=env_info.get("regression_command", "python -m pytest -q"),
+            val_report=val,
+        )
+        zip_path = packager.export_zip(pkg_dir, pkg_dir.with_suffix(".zip"))
+        gates = evaluator.evaluate_package(
+            package_dir=pkg_dir,
+            req=req,
+            sol=sol,
+            val_report=val,
+            regression_command=env_info.get("regression_command", "python -m pytest -q"),
+            baseline_test_count=len(env_info.get("baseline_test_files", [])),
+        )
+        tbl.add_row(
+            pkg_dir.name,
+            f"{gates.lint_result.passed_count}/{gates.lint_result.total_checks}",
+            f"{gates.oracle_pre_reward:.1f} -> {gates.oracle_post_reward:.1f}",
+            f"{gates.judge_report.overall_score:.2f}",
+            zip_path.name,
+        )
+    console.print(tbl)
+
+
+def run_lint_cli(package_path: str) -> None:
+    from .harbor import HarborLinter
+
+    res = HarborLinter().lint(package_path)
+    tbl = Table(title=f"Harbor 20-Point Structural Lint ({res.passed_count}/{res.total_checks})", header_style="bold magenta")
+    tbl.add_column("Check ID", style="cyan")
+    tbl.add_column("Family")
+    tbl.add_column("Status", justify="center")
+    tbl.add_column("Detail")
+    for c in res.checks:
+        tbl.add_row(c.id, c.family, "[green]PASS[/green]" if c.passed else "[red]FAIL[/red]", c.detail)
+    console.print(tbl)
+    if not res.passed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

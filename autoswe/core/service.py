@@ -12,9 +12,11 @@ from sqlalchemy.orm import Session
 from ..artifacts import ArtifactClassification, ContentAddressedArtifactStore
 from ..config import config
 from ..env_detector import EnvironmentDetector
-from ..models import FailureCategory, TaskRequirement, TaskSolution, ValidationMatrixReport
+from ..harbor import HarborPackager
+from ..models import FailureCategory, TaskArchetype, TaskRequirement, TaskSolution, ValidationMatrixReport
 from ..observability import get_logger
 from ..patcher import CodePatcher, validate_patch_paths
+from ..quality_gates import ThreeGateEvaluator
 from ..persistence import (
     ArtifactRecord,
     AuditEvent,
@@ -620,6 +622,98 @@ class AutoSWEService:
         bundle["export_artifact_id"] = bundle_art.id
         bundle["export_sha256"] = bundle_art.sha256
         return bundle
+
+    def export_harbor_package(
+        self,
+        actor: Actor,
+        task_version_id: str,
+        output_dir: Optional[str | Path] = None,
+    ) -> Dict[str, Any]:
+        """Materializes a 17-file Harbor v0.25.x multi-step package and runs 3-gate quality checks."""
+        self.assert_role(actor, {"member", "reviewer", "admin"}, "export harbor package")
+        tv = self.session.get(TaskVersion, task_version_id)
+        if not tv:
+            raise NotFoundError(f"TaskVersion not found: {task_version_id}")
+        task = self.session.get(Task, tv.task_id)
+        if not task or task.organization_id != actor.org_id:
+            raise NotFoundError(f"TaskVersion not found: {task_version_id}")
+
+        proj = self.get_project(actor, task.project_id)
+        rev = self.session.get(RepositoryRevision, tv.revision_id)
+        if not rev:
+            raise NotFoundError("Associated RepositoryRevision missing")
+
+        view = self.get_task_version_view(actor, task.id, tv.version_number)
+        env_info = EnvironmentDetector(rev.snapshot_path).inspect()
+
+        req = TaskRequirement(
+            task_id=task.id,
+            title=task.title,
+            archetype=TaskArchetype(tv.archetype),
+            target_file=tv.target_file,
+            target_symbol=tv.target_symbol,
+            instruction_md=view["instruction_md"],
+            acceptance_criteria=view["acceptance_criteria"],
+        )
+        sol = TaskSolution(
+            task_id=task.id,
+            patch_diff=view["reference_patch_diff"] or "",
+            modified_content="",
+            test_file_path=tv.test_file_path,
+            test_code=view["test_code"],
+        )
+        val_report: Optional[ValidationMatrixReport] = None
+        if view.get("validation") and view["validation"].get("report"):
+            val_report = ValidationMatrixReport.model_validate(view["validation"]["report"])
+
+        harbor_root = Path(output_dir or (config.output_dir / "harbor_packages")).resolve()
+        packager = HarborPackager(harbor_root)
+        pkg_dir = packager.export_harbor_package(
+            req=req,
+            sol=sol,
+            repo_name=proj.name,
+            baseline_repository=proj.source_locator,
+            baseline_commit=rev.commit_sha,
+            primary_language=env_info.get("primary_language", "python"),
+            test_framework=env_info.get("test_framework", "pytest"),
+            regression_command=env_info.get("regression_command", "python -m pytest -q"),
+            val_report=val_report,
+            baseline_commit_date=rev.fetched_at.isoformat(),
+        )
+        zip_bytes = HarborPackager.build_zip_bytes(pkg_dir)
+        zip_art = self._store_artifact(actor, proj.id, zip_bytes, ArtifactClassification.EXPORT_BUNDLE, "application/zip", proj.retention_days)
+
+        gates = ThreeGateEvaluator().evaluate_package(
+            package_dir=pkg_dir,
+            req=req,
+            sol=sol,
+            val_report=val_report,
+            regression_command=env_info.get("regression_command", "python -m pytest -q"),
+            baseline_test_count=len(env_info.get("baseline_test_files", [])),
+        )
+        self.record_audit(
+            actor,
+            "task_version.harbor_exported",
+            "task_version",
+            tv.id,
+            {"package_dir": str(pkg_dir), "lint_score": f"{gates.lint_result.passed_count}/{gates.lint_result.total_checks}"},
+        )
+        return {
+            "task_version_id": tv.id,
+            "package_name": pkg_dir.name,
+            "package_dir": str(pkg_dir),
+            "zip_artifact_id": zip_art.id,
+            "zip_sha256": zip_art.sha256,
+            "zip_bytes": len(zip_bytes),
+            "harbor_version": "0.25.x",
+            "schema_version": "1.4",
+            "quality_gates": gates.to_dict(),
+        }
+
+    def build_harbor_zip_bytes(self, actor: Actor, task_version_id: str) -> tuple[str, bytes]:
+        res = self.export_harbor_package(actor, task_version_id)
+        pkg_dir = Path(res["package_dir"])
+        return f"{pkg_dir.name}.zip", HarborPackager.build_zip_bytes(pkg_dir)
 
     # ------------------------------------------------------------------
     # Janitor / Retention Cleanup

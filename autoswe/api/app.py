@@ -10,11 +10,12 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select, text
 
-from ..artifacts import ContentAddressedArtifactStore
+from ..artifacts import ArtifactClassification, ContentAddressedArtifactStore
 from ..config import config
 from ..core.errors import AutoSWEError, NotFoundError
 from ..core.service import Actor, AutoSWEService
 from ..core.state import JobState
+from ..evaluation import MultiStepTrialRunner, aggregate_leaderboard
 from ..jobs import JobOrchestrator
 from ..observability import get_logger, metrics, request_context
 from ..persistence import (
@@ -35,6 +36,7 @@ from .schemas import (
     CreateEvaluationRequest,
     CreateProjectRequest,
     CreateTaskVersionEditRequest,
+    CreateTrialRequest,
     DetectEnvironmentRequest,
     ExportTaskRequest,
     GenerateTasksRequest,
@@ -515,6 +517,29 @@ def create_app(
             svc = AutoSWEService(session, app.state.artifact_store, app.state.workspaces_dir)
             return svc.export_task_version(actor, task_version_id, include_solution=body.include_solution if body else True)
 
+    @app.post("/api/v1/task-versions/{task_version_id}:export-harbor")
+    def export_harbor_package(
+        task_version_id: str,
+        actor: Actor = Depends(get_actor),
+    ) -> Dict[str, Any]:
+        with get_session(app.state.database_url) as session:
+            svc = AutoSWEService(session, app.state.artifact_store, app.state.workspaces_dir)
+            return svc.export_harbor_package(actor, task_version_id)
+
+    @app.get("/api/v1/task-versions/{task_version_id}/harbor.zip")
+    def download_harbor_zip(
+        task_version_id: str,
+        actor: Actor = Depends(get_actor),
+    ) -> Response:
+        with get_session(app.state.database_url) as session:
+            svc = AutoSWEService(session, app.state.artifact_store, app.state.workspaces_dir)
+            filename, zip_bytes = svc.build_harbor_zip_bytes(actor, task_version_id)
+            return Response(
+                content=zip_bytes,
+                media_type="application/zip",
+                headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            )
+
     # ------------------------------------------------------------------
     # Isolated Evaluation Runs
     # ------------------------------------------------------------------
@@ -626,6 +651,104 @@ def create_app(
                 "created_at": r.created_at.isoformat(),
                 "finished_at": r.finished_at.isoformat() if r.finished_at else None,
             }
+
+    @app.post("/api/v1/trials", status_code=201)
+    def run_multi_step_trial(
+        body: CreateTrialRequest,
+        actor: Actor = Depends(get_actor),
+    ) -> Dict[str, Any]:
+        with get_session(app.state.database_url) as session:
+            svc = AutoSWEService(session, app.state.artifact_store, app.state.workspaces_dir)
+            svc.assert_role(actor, {"member", "reviewer", "admin"}, "launch multi-step trial")
+            tv = session.get(TaskVersion, body.task_version_id)
+            if not tv:
+                raise NotFoundError(f"TaskVersion not found: {body.task_version_id}")
+            task = session.get(Task, tv.task_id)
+            if not task or task.organization_id != actor.org_id:
+                raise NotFoundError(f"TaskVersion not found: {body.task_version_id}")
+            rev = session.get(RepositoryRevision, tv.revision_id)
+            if not rev:
+                raise NotFoundError("Associated RepositoryRevision missing")
+
+            eval_actor = Actor(user_id=actor.user_id, org_id=actor.org_id, role="eval_worker", request_id=actor.request_id)
+            test_code = svc.read_artifact_text(eval_actor, tv.tests_artifact_id)
+            test_file_path = tv.test_file_path
+            snapshot_path = rev.snapshot_path
+            project_id = task.project_id
+
+        trial_runner = MultiStepTrialRunner(prefer_docker=config.prefer_docker, timeout_sec=config.timeout_seconds)
+        outcome = trial_runner.run_trial(
+            task_version_id=body.task_version_id,
+            snapshot_dir=snapshot_path,
+            test_file_path=test_file_path,
+            test_code=test_code,
+            candidate_patch_diff=body.candidate_patch_diff,
+            agent_name=body.agent.name,
+            agent_version=body.agent.version,
+            step_patches=body.step_patches or None,
+        )
+
+        with get_session(app.state.database_url) as session:
+            svc = AutoSWEService(session, app.state.artifact_store, app.state.workspaces_dir)
+            cfg_digest = hashlib.sha256(
+                json.dumps({"tv": body.task_version_id, "agent": body.agent.model_dump(), "policy": "harbor_v1"}, sort_keys=True).encode("utf-8")
+            ).hexdigest()
+            eval_run = EvaluationRun(
+                organization_id=actor.org_id,
+                task_version_id=body.task_version_id,
+                agent_name=body.agent.name,
+                agent_version=body.agent.version,
+                scoring_policy="harbor_v1",
+                state=JobState.SUCCEEDED.value,
+                config_digest=cfg_digest,
+                created_by=actor.user_id,
+                finished_at=datetime.datetime.now(datetime.timezone.utc),
+            )
+            session.add(eval_run)
+            session.flush()
+            sub_art = svc._store_artifact(actor, project_id, body.candidate_patch_diff, ArtifactClassification.EVALUATION_SUBMISSION, "text/x-diff")
+            ev_art = svc._store_artifact(actor, project_id, json.dumps(outcome.to_dict(), indent=2), ArtifactClassification.VALIDATION_LOG, "application/json")
+            passed = (not outcome.early_stopped) and outcome.trial_reward >= 0.5
+            case = EvaluationCase(
+                evaluation_run_id=eval_run.id,
+                submission_artifact_id=sub_art.id,
+                result="passed" if passed else "failed",
+                failure_category=outcome.steps[-1].failure_category if outcome.steps else "NONE",
+                score_json=json.dumps({
+                    "score": outcome.trial_reward,
+                    "early_stopped": outcome.early_stopped,
+                    "stopped_at_step": outcome.stopped_at_step,
+                    "steps": len(outcome.steps),
+                }),
+                evidence_artifact_id=ev_art.id,
+            )
+            session.add(case)
+            svc.record_audit(actor, "trial.completed", "evaluation", eval_run.id, {"reward": outcome.trial_reward, "early_stopped": outcome.early_stopped})
+            return {
+                "trial_id": eval_run.id,
+                **outcome.to_dict(),
+            }
+
+    @app.get("/api/v1/leaderboard")
+    def get_leaderboard(actor: Actor = Depends(get_actor)) -> Dict[str, Any]:
+        with get_session(app.state.database_url) as session:
+            runs = list(
+                session.scalars(
+                    select(EvaluationRun).where(EvaluationRun.organization_id == actor.org_id).order_by(EvaluationRun.created_at.desc())
+                ).all()
+            )
+            records: List[Dict[str, Any]] = []
+            for r in runs:
+                case = session.scalar(select(EvaluationCase).where(EvaluationCase.evaluation_run_id == r.id))
+                score_data = json.loads(case.score_json) if case and case.score_json else {}
+                records.append({
+                    "agent_name": r.agent_name,
+                    "task_version_id": r.task_version_id,
+                    "score": float(score_data.get("score", 0.0)),
+                    "passed": (case.result == "passed") if case else False,
+                    "early_stopped": bool(score_data.get("early_stopped", False)),
+                })
+            return aggregate_leaderboard(records)
 
     # ------------------------------------------------------------------
     # Audit & Janitor

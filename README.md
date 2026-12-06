@@ -57,6 +57,12 @@ python -m autoswe eval --task-version <task_version_id> --patch ./candidate.diff
 # Export synthesized packages to Hugging Face SWE-bench JSONL
 python -m autoswe export-hf --tasks ./output_tasks --dest ./output_tasks/swe_bench_dataset.jsonl
 
+# Synthesize, 3-gate verify, and export 17-file Harbor v0.25.x packages + .zip
+python -m autoswe harbor --repo ./target_repos/mini_ecommerce --count 2 --output ./output_tasks/harbor_packages
+
+# Run the 20-point structural lint on any Harbor package
+python -m autoswe lint --path ./output_tasks/harbor_packages/<package_name>
+
 # Purge expired artifacts and staging dirs
 python -m autoswe janitor
 ```

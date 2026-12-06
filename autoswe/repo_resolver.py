@@ -171,10 +171,35 @@ class RepositoryResolver:
             license_status=license_status,
         )
 
+    @staticmethod
+    def resolve_remote_head_sha(git_url: str, ref: str = "HEAD") -> Optional[str]:
+        """Resolves a remote Git ref SHA via `git ls-remote` without hitting REST API rate limits."""
+        env = os.environ.copy()
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        try:
+            res = subprocess.run(
+                ["git", "ls-remote", git_url, ref],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                sha = res.stdout.strip().splitlines()[0].split()[0].strip()
+                if re.fullmatch(r"[0-9a-fA-F]{40}", sha):
+                    return sha
+        except Exception:
+            pass
+        return None
+
     def _clone_git_repo(self, git_url: str, sanitized_url: str, revision: Optional[str] = None) -> ResolvedRepository:
         repo_name = re.sub(r"\.git$", "", git_url.rstrip("/").split("/")[-1]) or "remote_repo"
         repo_name = re.sub(r"[^A-Za-z0-9_.\-]", "_", repo_name)
-        clone_dir = self.workspace_dir / f"git_cache_{repo_name}"
+        ls_sha = None if revision else self.resolve_remote_head_sha(git_url)
+        cache_tag = f"{repo_name}-{ls_sha[:12]}" if ls_sha else repo_name
+        clone_dir = self.workspace_dir / f"git_cache_{cache_tag}"
 
         if clone_dir.exists():
             env = os.environ.copy()
