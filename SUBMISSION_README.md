@@ -1,107 +1,46 @@
-# 🤖 AutoSWE: Autonomous Coding Task Factory
-> **Innodata AI Hackathon 2026 • Track 1 Official Submission**  
-> **Powered by Hack2skill | Cash Prize Pool: ₹10,00,000**
+# AutoSWE: Autonomous Coding Task Factory
+> **Innodata Frontier AI Hackathon 2026 — Track 1 Official Submission**  
+> **Harbor v0.25.x + SWE-bench Verified • Clint's 3-Step Matrix • 3-Gate Quality Control**
 
-AutoSWE is an enterprise-grade autonomous software engineering system that ingests arbitrary codebases and synthesizes novel, non-contaminated coding benchmarks conforming to the **SWE-bench Verified** standard, mathematically validated via **Clint's 3-Step Verification Matrix**.
+AutoSWE is an end-to-end coding task factory that ingests any Git repository, local folder, or `.zip` archive, synthesizes non-contaminated multi-step engineering tasks grounded in the real module AST, verifies them with real sandboxed execution and 3-gate quality checks, and exports Harbor v0.25.x (`schema_version = "1.4"`) and SWE-bench Verified packages.
 
 ---
 
-## 🏆 Key Achievements & Rubric Alignment
+## Key Capabilities & Rubric Alignment
 
-| Criterion | Weight | How AutoSWE Wins |
+| Criterion | Weight | AutoSWE Implementation |
 | :--- | :---: | :--- |
-| **Verification & Correctness** | **40%** | Implements Clint's 3-step mathematical proof (`Pre: PASS`, `Post: PASS`, `Revert: MUST FAIL`). 100% automated pass/fail verification. |
-| **Pipeline Reusability** | **20%** | 100% Universal: Works on ANY codebase via `RepositoryResolver` (Remote Git URLs, local folders, zip files) and dynamic `EnvironmentDetector` (`PYTHONPATH` injection). |
-| **Meaningful Variation** | **20%** | Generates 4 diverse engineering archetypes: Feature Addition, Edge-Case Bug Fixes, Schema Data Validation, and Algorithmic Performance Optimization. |
-| **SWE-bench Standard** | **10%** | Exports official standard bundles: `instruction.md`, `solution/patch.diff`, `tests/test_solution.py`, `metadata.json`, and `benchmark_summary.json`. |
-| **Code Quality & Skills** | **10%** | 16 Enterprise Senior SDE tools (OWASP Top 10, Big-O complexity, Clean Architecture, PEP 484 typing, Critic Self-Healer). 30/30 unit tests pass in 13s. |
+| **Verification & Correctness** | **40%** | Clint's 3-Step Matrix (`Pre: PASS`, `Post: PASS`, `Revert: MUST FAIL`) + 3-Gate Quality Control (20-point Harbor structural lint + real oracle `0.0 -> 1.0` + `QualityJudge`). |
+| **Pipeline Reusability** | **20%** | `RepositoryResolver` uses `git ls-remote` baseline pinning (zero REST API rate limits) + `<repo>-<commit12>` clone cache; `EnvironmentDetector` auto-profiles `python`/`typescript`/`cpp` and composes repo-aware regression commands. |
+| **Meaningful Variation** | **20%** | Generates 4 structural engineering archetypes (`feature_addition`, `edge_case_bug_fix`, `data_validation`, `perf_optimization`) via AST mutation, bug injection, or optional hybrid LLMs. |
+| **Harbor & SWE-bench Compliance** | **10%** | Exports both 17-file Harbor v0.25.x multi-step packages (`task.toml` schema `1.4`, `environment/Dockerfile`, `tests/helpers.sh`, `steps/step-1..3/`) and SWE-bench / Hugging Face JSONL bundles. |
+| **Engineering Quality & Security** | **10%** | FastAPI Control Plane + SQLite WAL + SHA-256 artifact store with `eval_worker` ACL isolation, secret redaction, path-traversal guards, multi-step `min_reward` trials, and **51/51** passing PyTest suites. |
 
 ---
 
-## ⚖️ Clint's 3-Step Mathematical Validation Matrix
+## 3-Gate Quality Control & 3-Step Matrix
 
-To guarantee that generated benchmark tasks are genuine and not tautological:
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│  [Step 1: Baseline Pre-Check]        ──► Clean Repo Tests ──► PASS     │
-│  [Step 2: Post-Implementation Check] ──► Patch + Tests   ──► PASS     │
-│  [Step 3: Revert Negative Check]     ──► No Patch + Tests──► MUST FAIL!│
-└────────────────────────────────────────────────────────────────────────┘
-```
-If Step 3 does not fail, the test is tautological (meaning it passes even when the feature isn't implemented). AutoSWE rejects any task that fails this negative check.
+1. **Gate 1 — 20-Point Harbor Structural Lint (`autoswe/harbor.py`):** Validates root files (3), manifest schema `1.4` & `[[steps]]` wiring (3), Dockerfile `FROM` & pinned `baseline_commit` (2), and per-step completeness across `step-1..3` (12).
+2. **Gate 2 — Real Oracle Evidence (`autoswe/verifier.py`):** Runs baseline tests (`PASS`), patched feature + regression tests (`PASS`, reward `1.0`), and unpatched feature tests (`FAIL`, reward `0.0`) inside isolated workspaces.
+3. **Gate 3 — Quality Judge (`autoswe/quality_gates.py`):** Scores `requirements_clarity`, `test_discrimination`, and `regression_protection` with optional LLM evaluation.
 
 ---
 
-## 🚀 Quickstart Guide
+## Quickstart Commands
 
-### 1. Installation
-Clone the repository and install dependencies:
 ```bash
-git clone https://github.com/<your_username>/autoswe-task-factory.git
-cd autoswe-task-factory
-pip install -r requirements.txt
-```
+# Run all 51 automated tests (unit, API, security, Harbor compliance)
+python -m pytest -v
 
-### 2. Run All Automated Tests
-```bash
-python -m pytest
-# Output: 30 passed in 13.01s (100% Green)
-```
+# Generate & 3-gate verify 17-file Harbor v0.25.x packages + .zip archives
+python -m autoswe harbor --repo ./target_repos/mini_ecommerce --count 2 --output ./output_tasks/harbor_packages
 
-### 3. Run the Factory via CLI
-Run on any bundled target repository:
-```bash
+# Run the 20-point structural lint on any Harbor package
+python -m autoswe lint --path ./output_tasks/harbor_packages/<package_name>
+
+# Run standard SWE-bench task synthesis
 python -m autoswe run --repo ./target_repos/data_pipeline_engine --count 2
+
+# Start FastAPI Control Plane & API (/docs, /api/v1/trials, /api/v1/leaderboard)
+python -m autoswe serve --host 127.0.0.1 --port 8000
 ```
-Or run on ANY remote GitHub repository:
-```bash
-python -m autoswe run --repo https://github.com/pallets/click.git --count 2
-```
-
-### 4. Launch the Interactive Web Dashboard
-```bash
-python -m streamlit run app_dashboard.py
-```
-Open **`http://localhost:8501`** in your browser to explore:
-- Codebase AST Topology & Candidate Symbols
-- 16 SDE Quality & Security Audits
-- Live 3-Step Matrix Execution
-- SWE-bench Package & Unified Diff Inspector
-
----
-
-## 📦 Exported SWE-bench Package Structure
-```
-output_tasks/
-├── task_30add54f/
-│   ├── instruction.md          # Natural language specification for AI model
-│   ├── metadata.json           # Archetype, complexity, target symbols
-│   ├── validation_report.json  # 3-step matrix timings and test outputs
-│   ├── solution/
-│   │   └── patch.diff          # Git unified diff reference patch
-│   └── tests/
-│       └── test_solution.py    # Automated PyTest grading suite
-└── benchmark_summary.json      # Aggregated evaluation metrics
-```
-
----
-
-## 🛡️ 16 Enterprise Senior SDE Skills Suite
-- **`SecurityAuditor`**: OWASP Top 10 AST vulnerability inspection.
-- **`PerformanceProfiler`**: Asymptotic Big-O complexity & loop nesting analysis.
-- **`ArchitectureLinter`**: Clean Architecture coupling & boundary linter.
-- **`TypeContractGuard`**: PEP 484 static typing coverage calculator.
-- **`CriticSelfHealer`**: Autonomous PyTest failure analyzer & regex traceback diagnostics.
-- **`C4DocGenerator`**: Mermaid C4 system architecture diagrams.
-- **`GitPRAutomator`**: Production Pull Request markdown synthesizer.
-- **`ConcurrencyAuditor`**: Race condition & shared mutable state scanner.
-- **`FaultInjectionRunner`**: Chaos engineering circuit breaker verifier.
-- **`DockerCISynthesizer`**: Multi-stage Dockerfile and GitHub Actions workflow builder.
-
----
-
-## 👥 Hackathon Submission Info
-- **Event:** Innodata AI Hackathon 2026 (Hack2skill)
-- **Track:** Track 1 — Coding Task Factory
-- **Pitch Deck:** `AutoSWE_Innodata_Track1_Pitch_Deck.pptx`
-- **Demo Video Script:** `DEMO_VIDEO_SCRIPT.md`
