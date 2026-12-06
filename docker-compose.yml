@@ -1,15 +1,46 @@
-version: '3.8'
-
 services:
+  autoswe-control-plane:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: autoswe_control_plane
+    ports:
+      - "8000:8000"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - AUTOSWE_ENV=${AUTOSWE_ENV:-production}
+      - AUTOSWE_AUTH_REQUIRED=${AUTOSWE_AUTH_REQUIRED:-false}
+      - AUTOSWE_ADMIN_TOKEN=${AUTOSWE_ADMIN_TOKEN:-autoswe-admin-dev}
+      - AUTOSWE_REVIEWER_TOKEN=${AUTOSWE_REVIEWER_TOKEN:-autoswe-reviewer-dev}
+      - AUTOSWE_MEMBER_TOKEN=${AUTOSWE_MEMBER_TOKEN:-autoswe-member-dev}
+      - AUTOSWE_EVAL_TOKEN=${AUTOSWE_EVAL_TOKEN:-autoswe-eval-dev}
+      - AUTOSWE_MAX_WORKERS=${AUTOSWE_MAX_WORKERS:-4}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+    volumes:
+      - ./data:/app/data
+      - ./output_tasks:/app/output_tasks
+      - ./workspace_repos:/app/workspace_repos
+    restart: unless-stopped
+
   autoswe-dashboard:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: autoswe_task_factory
+    container_name: autoswe_task_factory_dashboard
+    profiles: ["dashboard"]
+    entrypoint: ["python", "-m", "streamlit", "run", "app_dashboard.py", "--server.port=8501", "--server.address=0.0.0.0"]
     ports:
       - "8501:8501"
     environment:
       - PYTHONUNBUFFERED=1
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
     volumes:
       - ./output_tasks:/app/output_tasks
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8501/_stcore/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped

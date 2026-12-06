@@ -59,6 +59,29 @@ def main():
     poly_parser = subparsers.add_parser("polyglot", help="Scan and synthesize polyglot tasks (TypeScript/JavaScript/Go)")
     poly_parser.add_argument("--repo", type=str, default="./target_repos/mini_ecommerce", help="Target repository path")
 
+    # Command: serve
+    serve_parser = subparsers.add_parser("serve", help="Start the FastAPI Control Plane API and Obsidian Web Console")
+    serve_parser.add_argument("--host", type=str, default="127.0.0.1", help="Bind host")
+    serve_parser.add_argument("--port", type=int, default=8000, help="Bind port")
+    serve_parser.add_argument("--reload", action="store_true", help="Enable auto-reload for development")
+
+    # Command: worker
+    worker_parser = subparsers.add_parser("worker", help="Run the durable SQLite background job worker")
+    worker_parser.add_argument("--once", action="store_true", help="Process currently queued jobs once and exit")
+    worker_parser.add_argument("--poll-interval", type=float, default=2.0, help="Polling interval in seconds")
+
+    # Command: eval
+    eval_parser = subparsers.add_parser("eval", help="Run isolated benchmark evaluation for a candidate patch against a TaskVersion")
+    eval_parser.add_argument("--task-version", required=True, type=str, help="TaskVersion ID to evaluate against")
+    eval_parser.add_argument("--patch", required=True, type=str, help="Path to unified diff patch file")
+    eval_parser.add_argument("--agent-name", type=str, default="cli-agent", help="Candidate agent name")
+    eval_parser.add_argument("--agent-version", type=str, default="1.0", help="Candidate agent version")
+    eval_parser.add_argument("--policy", type=str, default="tests_v1", help="Scoring policy")
+
+    # Command: janitor
+    janitor_parser = subparsers.add_parser("janitor", help="Purge expired artifacts and temporary staging directories")
+    janitor_parser.add_argument("--org", type=str, default="org_default", help="Organization ID")
+
     args = parser.parse_args()
 
     if not args.command or args.command == "run":
@@ -75,6 +98,14 @@ def main():
         run_export_hf(args.tasks, args.dest)
     elif args.command == "polyglot":
         run_polyglot(args.repo)
+    elif args.command == "serve":
+        run_serve(args.host, args.port, args.reload)
+    elif args.command == "worker":
+        run_worker(args.once, args.poll_interval)
+    elif args.command == "eval":
+        run_eval_cli(args.task_version, args.patch, args.agent_name, args.agent_version, args.policy)
+    elif args.command == "janitor":
+        run_janitor_cli(args.org)
 
 def run_scan(repo_input: str):
     console.print(BANNER)
@@ -305,6 +336,124 @@ def run_polyglot(repo_input: str):
     for s in symbols:
         table.add_row(s.language.upper(), s.symbol_type.upper(), s.name, s.file_path)
     console.print(table)
+
+
+def run_serve(host: str, port: int, reload: bool) -> None:
+    import uvicorn
+
+    console.print(BANNER)
+    console.print(
+        Panel(
+            f"[bold green]Web Control Console:[/bold green] http://{host}:{port}/\n"
+            f"[bold cyan]OpenAPI Docs:[/bold cyan]        http://{host}:{port}/docs\n"
+            f"[bold yellow]Health / Metrics:[/bold yellow]    http://{host}:{port}/healthz  |  /metrics",
+            title="[bold]AutoSWE Control Plane Server[/bold]",
+            border_style="cyan",
+        )
+    )
+    uvicorn.run("autoswe.api.app:app", host=host, port=port, reload=reload)
+
+
+def run_worker(once: bool, poll_interval: float) -> None:
+    from .artifacts import ContentAddressedArtifactStore
+    from .config import config
+    from .jobs import JobOrchestrator
+    from .persistence import init_db
+
+    console.print(BANNER)
+    init_db(config.database_url)
+    store = ContentAddressedArtifactStore(config.data_dir / "artifacts")
+    orchestrator = JobOrchestrator(database_url=config.database_url, artifact_store=store)
+    if once:
+        count = orchestrator.process_pending_jobs()
+        console.print(f"[bold green]✓ Worker processed {count} queued job(s).[/bold green]")
+        return
+
+    console.print(f"[bold cyan]Worker polling SQLite queue every {poll_interval:.1f}s (Ctrl+C to stop)...[/bold cyan]")
+    try:
+        orchestrator.run_worker_loop(poll_interval=poll_interval, once=False)
+    except KeyboardInterrupt:
+        console.print("[yellow]Worker stopped cleanly.[/yellow]")
+
+
+def run_eval_cli(task_version_id: str, patch_path: str, agent_name: str, agent_version: str, scoring_policy: str) -> None:
+    from .artifacts import ContentAddressedArtifactStore
+    from .config import config
+    from .core.service import Actor, AutoSWEService
+    from .evaluation import EvaluationRunner
+    from .persistence import RepositoryRevision, Task, TaskVersion, get_session, init_db
+
+    patch_file = Path(patch_path).resolve()
+    if not patch_file.is_file():
+        console.print(f"[bold red]Patch file not found:[/bold red] {patch_file}")
+        sys.exit(1)
+    candidate_diff = patch_file.read_text(encoding="utf-8")
+
+    init_db(config.database_url)
+    store = ContentAddressedArtifactStore(config.data_dir / "artifacts")
+    eval_actor = Actor(user_id="cli_eval", org_id=config.default_org_id, role="eval_worker")
+
+    with get_session(config.database_url) as session:
+        svc = AutoSWEService(session, store, config.workspaces_dir)
+        tv = session.get(TaskVersion, task_version_id)
+        if not tv:
+            console.print(f"[bold red]TaskVersion not found:[/bold red] {task_version_id}")
+            sys.exit(1)
+        task = session.get(Task, tv.task_id)
+        rev = session.get(RepositoryRevision, tv.revision_id)
+        if not task or not rev:
+            console.print("[bold red]Associated Task or RepositoryRevision missing.[/bold red]")
+            sys.exit(1)
+        test_code = svc.read_artifact_text(eval_actor, tv.tests_artifact_id)
+        test_file_path = tv.test_file_path
+        snapshot_path = rev.snapshot_path
+
+    runner = EvaluationRunner(prefer_docker=config.prefer_docker, timeout_sec=config.timeout_seconds)
+    outcome = runner.evaluate_submission(
+        snapshot_dir=snapshot_path,
+        test_file_path=test_file_path,
+        test_code=test_code,
+        candidate_patch_diff=candidate_diff,
+        scoring_policy=scoring_policy,
+    )
+
+    tbl = Table(title=f"Isolated Evaluation: {agent_name} v{agent_version}", header_style="bold cyan")
+    tbl.add_column("TaskVersion")
+    tbl.add_column("Result")
+    tbl.add_column("Score", justify="center")
+    tbl.add_column("Category")
+    tbl.add_column("Duration", justify="right")
+    tbl.add_column("Sandbox")
+    tbl.add_row(
+        task_version_id,
+        "[bold green]PASSED[/bold green]" if outcome.passed else f"[bold red]{outcome.result.upper()}[/bold red]",
+        f"{outcome.score:.2f}",
+        outcome.failure_category.value,
+        f"{outcome.duration_sec:.2f}s",
+        outcome.sandboxed_by,
+    )
+    console.print(tbl)
+    if not outcome.passed:
+        sys.exit(1)
+
+
+def run_janitor_cli(org_id: str) -> None:
+    from .artifacts import ContentAddressedArtifactStore
+    from .config import config
+    from .core.service import Actor, AutoSWEService
+    from .persistence import get_session, init_db
+
+    init_db(config.database_url)
+    store = ContentAddressedArtifactStore(config.data_dir / "artifacts")
+    actor = Actor(user_id="cli_admin", org_id=org_id, role="admin")
+    with get_session(config.database_url) as session:
+        svc = AutoSWEService(session, store, config.workspaces_dir)
+        res = svc.run_janitor(actor)
+    console.print(
+        f"[bold green]✓ Janitor complete:[/bold green] "
+        f"deleted_records={res['deleted_records']}, deleted_blobs={res['deleted_blobs']}, cleaned_staging={res['cleaned_staging']}"
+    )
+
 
 if __name__ == "__main__":
     main()

@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AutoSWE // Control Plane &amp; Task Factory</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23FF5C16'><rect width='24' height='24' rx='6' fill='%23FF5C16'/><path d='M12 5L5 9l7 4 7-4-7-4zm-7 8l7 4 7-4m-7 4l7-4' stroke='%231A0800' stroke-width='2' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <a class="skip-link" href="#mainContent">Skip to content</a>
+
+  <!-- Top Navigation Bar (64px) -->
+  <header class="nav-topbar" id="topbar">
+    <div class="topbar-group">
+      <button class="icon-button mobile-drawer-btn" id="mobileMenuBtn" type="button" aria-label="Toggle workspace sidebar" aria-expanded="false">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+          <path d="M4 7h16M4 12h16M4 17h16"/>
+        </svg>
+      </button>
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3L3 8l9 5 9-5-9-5z"/>
+            <path d="M3 16l9 5 9-5"/>
+            <path d="M3 12l9 5 9-5"/>
+          </svg>
+        </span>
+        <div>
+          <div class="brand-title">AutoSWE <span class="badge badge-neutral">CONTROL PLANE</span></div>
+          <div class="brand-sub">SWE-bench 3-Step Matrix &amp; Isolated Evaluation</div>
+        </div>
+      </div>
+
+      <div class="badge badge-neutral health-pill" id="healthPill" role="status" aria-live="polite">
+        <span class="status-dot" id="healthDot" aria-hidden="true"></span>
+        <span id="healthText">Probing...</span>
+      </div>
+    </div>
+
+    <div class="topbar-group">
+      <button class="btn btn-outline btn-sm" id="openEngineBtn" type="button" aria-label="Configure synthesis engine">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/>
+        </svg>
+        <span id="engineSummaryText">Deterministic AST</span>
+      </button>
+
+      <div class="control-inline">
+        <label class="control-inline-label" for="roleSelect">Role</label>
+        <select id="roleSelect" class="select-sm" aria-label="Active Actor Role">
+          <option value="admin">admin</option>
+          <option value="reviewer">reviewer</option>
+          <option value="member">member</option>
+          <option value="eval_worker">eval_worker (isolated)</option>
+        </select>
+      </div>
+
+      <button class="btn btn-outline btn-sm" id="openAuthBtn" type="button">
+        <span class="status-dot" id="authDot" aria-hidden="true"></span>
+        <span id="authBtnLabel">Auth: Local Dev</span>
+      </button>
+
+      <button class="icon-button" id="themeToggleBtn" type="button" aria-label="Toggle light or dark theme" title="Toggle theme">
+        <svg id="themeIconSun" class="hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+        </svg>
+        <svg id="themeIconMoon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="sidebar-scrim hidden" id="sidebarScrim" aria-hidden="true"></div>
+
+  <!-- App Shell -->
+  <div class="app-shell">
+    <!-- Left Sidebar -->
+    <aside class="nav-sidebar" id="sidebar" aria-label="Repositories and Synthesis Controls">
+      <section class="sidebar-section">
+        <div class="section-head-row">
+          <span class="overline-label">Repositories</span>
+          <button class="btn btn-secondary btn-sm" id="openIngestBtn" type="button">+ Ingest</button>
+        </div>
+        <div id="projectsList" class="projects-list">
+          <div class="empty-inline">Loading repositories...</div>
+        </div>
+      </section>
+
+      <div class="divider"></div>
+
+      <section class="sidebar-section" id="pipelinePanel">
+        <div class="section-head-row">
+          <span class="overline-label">Synthesis Pipeline</span>
+        </div>
+        <p class="helper-text truncate" id="selectedProjectSub">Select a repository above</p>
+
+        <div class="meta-grid">
+          <div class="meta-cell">
+            <span class="meta-k">Commit</span>
+            <span class="meta-v data-md" id="metaCommit">--</span>
+          </div>
+          <div class="meta-cell">
+            <span class="meta-k">Runtime</span>
+            <span class="meta-v data-md" id="metaRuntime">--</span>
+          </div>
+          <div class="meta-cell">
+            <span class="meta-k">License</span>
+            <span class="meta-v data-md" id="metaLicense">--</span>
+          </div>
+        </div>
+
+        <div class="btn-row-2">
+          <button class="btn btn-outline btn-sm" id="resolveRevBtn" type="button" disabled>1. Pin Revision</button>
+          <button class="btn btn-outline btn-sm" id="detectEnvBtn" type="button" disabled>2. Detect Env</button>
+        </div>
+
+        <form id="generateForm" class="stack-sm">
+          <div class="form-row-2">
+            <div class="field">
+              <label class="field-label" for="genMode">Mode</label>
+              <select id="genMode" class="input input-sm">
+                <option value="deterministic">Deterministic AST</option>
+                <option value="bug_injection">Bug Injection</option>
+                <option value="llm">Hybrid LLM</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="genCount">Count</label>
+              <select id="genCount" class="input input-sm">
+                <option value="1">1 task</option>
+                <option value="2" selected>2 tasks</option>
+                <option value="3">3 tasks</option>
+                <option value="4">4 tasks</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label class="field-label" for="genArchetype">Archetype</label>
+            <select id="genArchetype" class="input input-sm">
+              <option value="">Mixed (All Archetypes)</option>
+              <option value="feature_addition">Feature Addition</option>
+              <option value="edge_case_bug_fix">Edge Case Bug Fix</option>
+              <option value="data_validation">Data Validation</option>
+              <option value="perf_optimization">Performance Optimization</option>
+            </select>
+          </div>
+          <button class="btn btn-primary w-full" id="generateBtn" type="submit" disabled>
+            3. Synthesize &amp; Verify Matrix
+          </button>
+        </form>
+      </section>
+
+      <div class="divider"></div>
+
+      <section class="sidebar-section">
+        <div class="section-head-row">
+          <span class="overline-label">Job Queue</span>
+          <button class="btn btn-ghost btn-sm" id="refreshJobsBtn" type="button">Refresh</button>
+        </div>
+        <div id="jobsList" class="jobs-list">
+          <div class="empty-inline">No background jobs yet.</div>
+        </div>
+        <div id="jobEventsBox" class="job-events-box hidden">
+          <div class="section-head-row">
+            <span class="label-sm" id="jobEventsTitle">Events</span>
+            <button class="btn btn-ghost btn-sm" id="closeJobEventsBtn" type="button">Close</button>
+          </div>
+          <div id="jobEventsError" class="alert-error hidden" role="alert"></div>
+          <div id="jobEventsList" class="job-events-list"></div>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Main Dashboard Canvas -->
+    <main class="dashboard-canvas" id="mainContent">
+      <!-- Navigation Tabs -->
+      <div class="tabs-bar" role="tablist" aria-label="Control Plane Views">
+        <button class="tab active" data-tab="tasks" type="button" role="tab" aria-selected="true">
+          Tasks &amp; Curation <span class="badge badge-neutral data-md" id="tasksCountBadge">0</span>
+        </button>
+        <button class="tab" data-tab="evaluations" type="button" role="tab" aria-selected="false">
+          Isolated Evaluations <span class="badge badge-neutral data-md" id="evalsCountBadge">0</span>
+        </button>
+        <button class="tab" data-tab="telemetry" type="button" role="tab" aria-selected="false">
+          Audit &amp; Telemetry
+        </button>
+      </div>
+
+      <!-- TAB 1: TASKS & CURATION -->
+      <section class="tab-view active" id="tab-tasks" role="tabpanel">
+        <div class="tasks-layout">
+          <!-- Task Queue Card -->
+          <div class="card queue-card">
+            <div class="card-header">
+              <div>
+                <h2 class="headline-sm">Synthesized Tasks</h2>
+                <p class="body-sm text-variant">Immutable versioned candidates</p>
+              </div>
+              <select id="taskStateFilter" class="input input-sm filter-select" aria-label="Filter tasks by lifecycle state">
+                <option value="all">All States</option>
+                <option value="needs_review">Needs Review</option>
+                <option value="approved">Approved</option>
+                <option value="rejected">Rejected</option>
+                <option value="candidate">Candidate</option>
+              </select>
+            </div>
+            <div id="tasksList" class="tasks-list">
+              <div class="empty-state">
+                <p class="title-md">No tasks yet</p>
+                <p class="body-sm text-variant">Ingest a repository in the sidebar and run Synthesize &amp; Verify Matrix.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Task Inspector Card -->
+          <div class="card detail-card" id="taskDetailPane">
+            <div class="empty-state empty-state-tall" id="taskDetailEmpty">
+              <div class="empty-icon" aria-hidden="true">⌘</div>
+              <h2 class="headline-sm">Select a Task Version</h2>
+              <p class="body-sm text-variant max-w-copy">
+                Inspect Clint's 3-Step Verification Matrix, review test assertions and unified diffs, create immutable v+ revisions, or export SWE-bench bundles.
+              </p>
+            </div>
+
+            <div id="taskDetailContent" class="hidden">
+              <div class="detail-header">
+                <div>
+                  <div class="badge-row">
+                    <span class="badge" id="dtLifecycle">--</span>
+                    <span class="badge badge-neutral" id="dtArchetype">--</span>
+                    <span class="badge badge-brand data-md" id="dtVersion">v1</span>
+                  </div>
+                  <h2 class="headline-md" id="dtTitle">--</h2>
+                  <p class="caption text-variant mono-inline" id="dtMeta">--</p>
+                </div>
+                <div class="action-group">
+                  <button class="btn btn-outline btn-sm" id="revalidateBtn" type="button">Re-Validate</button>
+                  <button class="btn btn-outline btn-sm" id="editVersionBtn" type="button">Edit v+</button>
+                  <button class="btn btn-secondary btn-sm" id="exportBundleBtn" type="button">Export JSON</button>
+                </div>
+              </div>
+
+              <!-- 3-Step Verification Matrix Stat Cards -->
+              <div class="matrix-section">
+                <div class="section-head-row">
+                  <span class="overline-label">Clint 3-Step Verification Matrix</span>
+                  <span class="badge badge-info" id="dtMatrixCategory">--</span>
+                </div>
+                <div class="matrix-grid">
+                  <div class="stat-card-mini" id="stepPre">
+                    <span class="stat-label">1. Pre-Check</span>
+                    <span class="stat-value-sm data-md">--</span>
+                    <span class="caption text-variant">Baseline suite before patch</span>
+                  </div>
+                  <div class="stat-card-mini" id="stepPost">
+                    <span class="stat-label">2. Post-Check</span>
+                    <span class="stat-value-sm data-md">--</span>
+                    <span class="caption text-variant">New tests pass with patch</span>
+                  </div>
+                  <div class="stat-card-mini" id="stepRevert">
+                    <span class="stat-label">3. Revert-Check</span>
+                    <span class="stat-value-sm data-md">--</span>
+                    <span class="caption text-variant">New tests fail without patch</span>
+                  </div>
+                </div>
+                <p class="caption text-variant" id="dtMatrixVerdict" style="margin:10px 0 0 0;"></p>
+              </div>
+
+              <!-- Inner Tabs -->
+              <div class="inner-tabs" role="tablist">
+                <button class="tab active" data-inner="spec" type="button" role="tab">Problem Spec</button>
+                <button class="tab" data-inner="diff" type="button" role="tab">Reference Patch Diff</button>
+                <button class="tab" data-inner="tests" type="button" role="tab">Verification Tests</button>
+                <button class="tab" data-inner="reviews" type="button" role="tab">Provenance &amp; Reviews</button>
+              </div>
+
+              <div class="inner-pane active" id="inner-spec">
+                <div class="spec-box" id="dtInstruction"></div>
+                <div class="criteria-box">
+                  <h3 class="label-md">Acceptance Criteria</h3>
+                  <ul id="dtCriteria"></ul>
+                </div>
+              </div>
+
+              <div class="inner-pane" id="inner-diff">
+                <div id="dtAclNotice" class="alert-warning hidden" role="status">
+                  <strong>ACL Isolation Active (eval_worker):</strong> Reference patch is strictly withheld from evaluation workers to prevent benchmark leakage.
+                </div>
+                <pre class="code-block diff-viewer" id="dtDiff"></pre>
+              </div>
+
+              <div class="inner-pane" id="inner-tests">
+                <pre class="code-block" id="dtTests"></pre>
+              </div>
+
+              <div class="inner-pane" id="inner-reviews">
+                <div class="provenance-grid" id="dtProvenance"></div>
+                <div class="reviews-history" id="dtReviewsHistory"></div>
+              </div>
+
+              <div class="divider"></div>
+
+              <!-- Reviewer Gate -->
+              <div class="review-gate" id="reviewGate">
+                <div class="section-head-row">
+                  <span class="overline-label">Curation Reviewer Gate</span>
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="exportIncludeSolution" checked />
+                    <span class="body-sm">Include reference solution on export</span>
+                  </label>
+                </div>
+                <div class="review-form-row">
+                  <input type="text" id="reviewReason" class="input" placeholder="Reviewer justification (required, min 3 characters)..." aria-label="Reviewer justification" />
+                  <button class="btn btn-success" id="approveBtn" type="button">Approve</button>
+                  <button class="btn btn-destructive" id="rejectBtn" type="button">Reject</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: ISOLATED EVALUATIONS -->
+      <section class="tab-view" id="tab-evaluations" role="tabpanel">
+        <div class="evals-layout">
+          <section class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="headline-sm">Submit Candidate Evaluation</h2>
+                <p class="body-sm text-variant">Isolated execution against pinned snapshot + tests only</p>
+              </div>
+            </div>
+            <form id="evalSubmitForm" class="stack-md">
+              <div class="field">
+                <label class="field-label" for="evalTaskVersionSelect">Target Task Version <span aria-hidden="true">*</span></label>
+                <select id="evalTaskVersionSelect" class="input" required></select>
+              </div>
+              <div class="form-row-2">
+                <div class="field">
+                  <label class="field-label" for="evalAgentName">Agent Name <span aria-hidden="true">*</span></label>
+                  <input id="evalAgentName" class="input" type="text" value="candidate-agent" required />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="evalAgentVersion">Version <span aria-hidden="true">*</span></label>
+                  <input id="evalAgentVersion" class="input" type="text" value="1.0.0" required />
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="evalCandidateDiff">Candidate Unified Patch Diff</label>
+                <textarea id="evalCandidateDiff" class="input textarea-code" rows="9" placeholder="diff --git a/app/cart.py b/app/cart.py&#10;--- a/app/cart.py&#10;+++ b/app/cart.py&#10;@@ ..."></textarea>
+              </div>
+              <button class="btn btn-primary w-full" id="submitEvalBtn" type="submit">Run Isolated Evaluation</button>
+            </form>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="headline-sm">Evaluation Runs</h2>
+                <p class="body-sm text-variant">Sandboxed scoring &amp; stdout/stderr evidence</p>
+              </div>
+              <button class="btn btn-outline btn-sm" id="refreshEvalsBtn" type="button">Refresh</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Agent</th>
+                    <th>Task Version</th>
+                    <th>Result</th>
+                    <th class="num">Score</th>
+                  </tr>
+                </thead>
+                <tbody id="evalsTableBody">
+                  <tr><td colspan="4" class="empty-cell">No evaluation runs recorded yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div id="evalEvidenceBox" class="eval-evidence hidden">
+              <div class="section-head-row">
+                <span class="label-md" id="evalEvidenceTitle">Evidence</span>
+                <button class="btn btn-ghost btn-sm" id="closeEvalEvidenceBtn" type="button">Close</button>
+              </div>
+              <pre class="code-block" id="evalEvidenceBody"></pre>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- TAB 3: AUDIT & TELEMETRY -->
+      <section class="tab-view" id="tab-telemetry" role="tabpanel">
+        <div class="telemetry-stack">
+          <section class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="headline-sm">Control Plane Metrics</h2>
+                <p class="body-sm text-variant">Live counters &amp; execution latency snapshots</p>
+              </div>
+              <div class="action-group">
+                <button class="btn btn-outline btn-sm" id="refreshTelemetryBtn" type="button">Refresh</button>
+                <button class="btn btn-destructive btn-sm" id="runJanitorBtn" type="button">Run Janitor</button>
+              </div>
+            </div>
+            <div id="metricsGrid" class="stats-grid"></div>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="headline-sm">Immutable Audit Ledger</h2>
+                <p class="body-sm text-variant">Last 100 security &amp; lifecycle events</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Action</th>
+                    <th>Target</th>
+                    <th>Actor</th>
+                    <th class="num">Timestamp</th>
+                  </tr>
+                </thead>
+                <tbody id="auditTableBody">
+                  <tr><td colspan="4" class="empty-cell">Audit log empty.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal: Ingest Repository -->
+  <dialog id="ingestModal" class="modal" aria-labelledby="ingestTitle">
+    <form method="dialog" id="ingestForm" class="modal-card">
+      <div class="modal-head">
+        <h3 class="headline-sm" id="ingestTitle">Ingest Repository</h3>
+        <button class="icon-button close-modal" data-close="ingestModal" type="button" aria-label="Close modal">✕</button>
+      </div>
+      <div class="field">
+        <label class="field-label" for="projName">Project Name <span aria-hidden="true">*</span></label>
+        <input id="projName" class="input" type="text" placeholder="e.g. mini-ecommerce" required />
+      </div>
+      <div class="form-row-2">
+        <div class="field">
+          <label class="field-label" for="projSourceType">Source Type</label>
+          <select id="projSourceType" class="input">
+            <option value="local">Local Directory</option>
+            <option value="git">GitHub HTTPS / SSH</option>
+            <option value="zip">Zip Archive</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="projRetention">Retention (Days)</label>
+          <input id="projRetention" class="input" type="number" min="1" max="3650" value="30" />
+        </div>
+      </div>
+      <div class="field">
+        <label class="field-label" for="projLocator">Source Locator <span aria-hidden="true">*</span></label>
+        <input id="projLocator" class="input mono-inline" type="text" placeholder="./target_repos/mini_ecommerce or https://github.com/..." required />
+        <span class="caption text-variant">Accepts local folder path, GitHub HTTPS/SSH URL, or .zip archive.</span>
+        <button class="btn btn-ghost btn-sm align-start" id="fillDemoRepoBtn" type="button">Use built-in mini_ecommerce sample</button>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-outline close-modal" data-close="ingestModal" type="button">Cancel</button>
+        <button class="btn btn-primary" id="submitIngestBtn" type="submit">Create Project</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: Edit Immutable Task Version -->
+  <dialog id="editVersionModal" class="modal modal-wide" aria-labelledby="editVersionTitle">
+    <form method="dialog" id="editVersionForm" class="modal-card">
+      <div class="modal-head">
+        <h3 class="headline-sm" id="editVersionTitle">Create Immutable Task Version (v+)</h3>
+        <button class="icon-button close-modal" data-close="editVersionModal" type="button" aria-label="Close modal">✕</button>
+      </div>
+      <div class="field">
+        <label class="field-label" for="editInstruction">Instruction Markdown</label>
+        <textarea id="editInstruction" class="input textarea-code" rows="5"></textarea>
+      </div>
+      <div class="field">
+        <label class="field-label" for="editTests">Verification Test Code (pytest)</label>
+        <textarea id="editTests" class="input textarea-code" rows="6"></textarea>
+      </div>
+      <div class="field">
+        <label class="field-label" for="editPatchDiff">Reference Patch Unified Diff</label>
+        <textarea id="editPatchDiff" class="input textarea-code" rows="6"></textarea>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-outline close-modal" data-close="editVersionModal" type="button">Cancel</button>
+        <button class="btn btn-primary" type="submit">Save New Version</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: Hybrid LLM Engine Config -->
+  <dialog id="engineModal" class="modal" aria-labelledby="engineTitle">
+    <form method="dialog" id="engineForm" class="modal-card">
+      <div class="modal-head">
+        <h3 class="headline-sm" id="engineTitle">Hybrid Synthesis Engine</h3>
+        <button class="icon-button close-modal" data-close="engineModal" type="button" aria-label="Close modal">✕</button>
+      </div>
+      <div class="alert-info">
+        Session API keys are sent only via transient headers and are never written to SQLite or audit logs.
+      </div>
+      <div class="field">
+        <label class="field-label" for="llmProviderSelect">LLM Provider</label>
+        <select id="llmProviderSelect" class="input">
+          <option value="deterministic">Deterministic AST (Offline / Zero Cost)</option>
+          <option value="gemini">Google Gemini</option>
+          <option value="openai">OpenAI</option>
+          <option value="anthropic">Anthropic Claude</option>
+        </select>
+      </div>
+      <div class="field">
+        <label class="field-label" for="llmModelInput">Model Identifier</label>
+        <input id="llmModelInput" class="input mono-inline" type="text" value="gemini-2.5-flash" />
+      </div>
+      <div class="field">
+        <label class="field-label" for="llmApiKeyInput">Session API Key (Optional if configured in env)</label>
+        <input id="llmApiKeyInput" class="input mono-inline" type="password" placeholder="Leave blank for server env or AST fallback" autocomplete="off" />
+      </div>
+      <div class="caption text-variant" id="envProvidersStatus"></div>
+      <div class="modal-foot">
+        <button class="btn btn-outline" id="clearEngineBtn" type="button">Reset Deterministic</button>
+        <button class="btn btn-primary" type="submit">Apply Engine</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: Bearer Token Auth -->
+  <dialog id="authModal" class="modal" aria-labelledby="authTitle">
+    <form method="dialog" id="authForm" class="modal-card">
+      <div class="modal-head">
+        <h3 class="headline-sm" id="authTitle">Control Plane Authentication</h3>
+        <button class="icon-button close-modal" data-close="authModal" type="button" aria-label="Close modal">✕</button>
+      </div>
+      <p class="body-sm text-variant" id="authModeHint">Local dev mode allows switching roles via X-AutoSWE-Role. Provide a Bearer token for strict production auth.</p>
+      <div class="field">
+        <label class="field-label" for="bearerTokenInput">Bearer API Token</label>
+        <input id="bearerTokenInput" class="input mono-inline" type="password" placeholder="e.g. autoswe-admin-dev" autocomplete="off" />
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-outline" id="clearAuthBtn" type="button">Clear Token</button>
+        <button class="btn btn-primary" type="submit">Save Token</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Toast Stack -->
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+  <script src="/static/app.js" type="module"></script>
+</body>
+</html>

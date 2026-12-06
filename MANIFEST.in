@@ -1,0 +1,2 @@
+recursive-include autoswe/web/static *
+include README.md LICENSE DESIGN.md ARCHITECTURE.md SECURITY.md TESTING.md

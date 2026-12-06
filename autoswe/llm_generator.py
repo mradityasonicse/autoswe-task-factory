@@ -10,17 +10,46 @@ from .models import TaskArchetype, TaskRequirement, TaskSolution, CodeSymbol, Va
 from .patcher import CodePatcher
 from .verifier import MatrixVerifier
 from .ast_mutator import UniversalASTMutator
+from .llm_provider import get_llm_provider
+
+
+def _extract_json_block(raw_text: str) -> Optional[Dict[str, Any]]:
+    text = (raw_text or "").strip()
+    if not text:
+        return None
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}", text, flags=re.DOTALL)
+        if match:
+            return json.loads(match.group(0))
+        return None
+
 
 class GeminiTaskSynthesizer:
     """Live LLM-Powered SWE-bench Task Synthesizer with Autonomous Self-Healing.
-    Uses Google Gemini models to analyze real codebase files and dynamically
-    synthesize novel software engineering problems, patches, and verification tests.
+    Supports Google Gemini, OpenAI, and Anthropic providers with deterministic AST fallback.
     Guarantees Clint's 3-Step Proof (Pre-PASS, Post-PASS, Revert-FAIL) via an autonomous feedback loop.
     """
 
-    def __init__(self, repo_dir: str, api_key: Optional[str] = None, model: str = "gemini-2.0-flash"):
+    def __init__(
+        self,
+        repo_dir: str,
+        api_key: Optional[str] = None,
+        model: str = "gemini-2.0-flash",
+        provider: str = "gemini",
+    ):
         self.repo_dir = Path(repo_dir).resolve()
-        self.api_key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        self.provider = (provider or "gemini").lower().strip()
+        if self.provider == "openai":
+            self.api_key = api_key or os.environ.get("OPENAI_API_KEY")
+        elif self.provider == "anthropic":
+            self.api_key = api_key or os.environ.get("ANTHROPIC_API_KEY")
+        else:
+            self.api_key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
         self.model = model
         self.patcher = CodePatcher(repo_dir)
         self.verifier = MatrixVerifier(repo_dir)
@@ -30,9 +59,14 @@ class GeminiTaskSynthesizer:
         return bool(self.api_key and len(self.api_key.strip()) > 5)
 
     def _call_gemini_json(self, prompt: str, system_prompt: str) -> Optional[Dict[str, Any]]:
-        """Invokes Gemini with structured JSON output enforcement."""
+        """Invokes the configured LLM provider (Gemini, OpenAI, or Anthropic) with JSON output parsing."""
         if not self.is_api_available():
             return None
+
+        if self.provider in {"openai", "anthropic"}:
+            llm = get_llm_provider(self.provider, api_key=self.api_key, model=self.model)
+            resp = llm.generate(prompt=prompt, system_prompt=system_prompt)
+            return _extract_json_block(resp.content)
 
         # Try google.genai first, then fallback to google.generativeai or REST
         try:

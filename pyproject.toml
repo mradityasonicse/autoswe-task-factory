@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "autoswe"
 version = "1.0.0"
-description = "Autonomous Coding Task Factory for SWE-bench Verified Benchmarks"
+description = "Autonomous Coding Task Factory & Control Plane for SWE-bench Verified Benchmarks"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -14,12 +14,26 @@ dependencies = [
     "pytest>=8.0.0",
     "streamlit>=1.35.0",
     "python-pptx>=1.0.0",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
+    "sqlalchemy>=2.0.0,<2.1.0",
+    "httpx>=0.27.0",
+    "google-genai>=0.1.1",
 ]
 
 [project.scripts]
 autoswe = "autoswe.cli:main"
 
+[tool.setuptools.packages.find]
+include = ["autoswe*"]
+
+[tool.setuptools.package-data]
+"autoswe.web" = ["static/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-norecursedirs = ["output_tasks", "target_repos", "workspace_repos", ".git", "__pycache__"]
+norecursedirs = ["output_tasks", "target_repos", "workspace_repos", "data", ".git", "__pycache__", ".venv"]
+filterwarnings = [
+    "ignore::pytest.PytestCollectionWarning",
+]

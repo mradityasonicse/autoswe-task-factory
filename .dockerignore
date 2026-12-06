@@ -1,0 +1,17 @@
+.git
+.github
+__pycache__
+*.py[cod]
+.pytest_cache
+.venv
+venv
+data
+output_tasks
+workspace_repos
+*.db
+*.db-wal
+*.db-shm
+.env
+*.egg-info
+dist
+build

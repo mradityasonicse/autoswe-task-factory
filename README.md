@@ -1,127 +1,117 @@
-# AutoSWE: Autonomous Coding Task Factory
-> **Innodata AI Hackathon 2026 — Track 1 Official Implementation**  
-> *A Reusable, Production-Grade Framework for Synthesizing and Benchmarking Frontier Coding Tasks with 3-Step Mathematical Validation Proofs.*
+# AutoSWE: Autonomous Coding Task Factory & Control Plane
+
+> **Production-Grade Framework for Synthesizing, Curating, and Benchmarking SWE-bench Verified Coding Tasks with 3-Step Mathematical Validation Proofs.**
 
 ---
 
-## 🚀 Overview
+## Overview
 
-**AutoSWE** is an autonomous coding task factory designed according to **SWE-bench Verified** and **LiveCodeBench** standards. Rather than evaluating AI coding models on memorized or leaked online problems, AutoSWE automatically:
+**AutoSWE** automates the end-to-end lifecycle of generating and verifying coding benchmark tasks from real repositories according to **SWE-bench Verified** standards:
 
-1. **Scans** any target codebase using **Abstract Syntax Trees (AST)** to discover viable software engineering candidate functions and classes.
-2. **Synthesizes** non-trivial tasks across **4 distinct structural archetypes** (Feature Additions, Edge-Case Bug Fixes, Data Validation Contracts, and Performance Optimizations).
-3. **Generates** realistic reference code (`patch.diff`) and isolated test suites (`test_solution.py`).
-4. **Executes Clint's 3-Step Validation Matrix** in an isolated sandbox to guarantee 100% solvability and eliminate tautological/dummy test cases.
-5. **Exports** standardized, production-ready SWE-bench task packages.
-
----
-
-## 🏗️ Architecture
-
-```
-                                [Target Codebase / Repo]
-                                            │
-                                            ▼
-                    ┌───────────────────────────────────────────────┐
-                    │  1. AST Scanner Engine (scanner.py)           │
-                    │  Discovers classes, methods & complexity      │
-                    └───────────────────────┬───────────────────────┘
-                                            │
-                                            ▼
-                    ┌───────────────────────────────────────────────┐
-                    │  2. Task Synthesizer Engine (generator.py)    │
-                    │  Synthesizes 4 distinct task archetypes       │
-                    └───────────────────────┬───────────────────────┘
-                                            │
-                                            ▼
-                    ┌───────────────────────────────────────────────┐
-                    │  3. Code Patcher Engine (patcher.py)          │
-                    │  Unified git diffs, clean apply & rollback    │
-                    └───────────────────────┬───────────────────────┘
-                                            │
-                                            ▼
-                    ┌───────────────────────────────────────────────┐
-                    │  4. Clint's 3-Step Verifier (verifier.py)     │
-                    │  Pre (PASS) -> Post (PASS) -> Revert (FAIL)   │
-                    └───────────────────────┬───────────────────────┘
-                                            │
-                                            ▼
-                    ┌───────────────────────────────────────────────┐
-                    │  5. SWE-bench Packager (packager.py)          │
-                    │  Exports bundles with full validation reports │
-                    └───────────────────────────────────────────────┘
-```
+1. **Repository Pinning & Environment Inspection (`repo_resolver.py`, `env_detector.py`):** Resolves local directories, Git HTTPS/SSH repositories, or `.zip` archives into immutable content-addressed snapshots with SHA-256 tree digests, symlink/path-traversal guards, and static Python environment detection.
+2. **AST & Hybrid Task Synthesis (`scanner.py`, `ast_mutator.py`, `bug_injector.py`, `llm_generator.py`):** Discovers candidate classes/functions via AST and synthesizes tasks across **4 structural archetypes** (`feature_addition`, `edge_case_bug_fix`, `data_validation`, `perf_optimization`) using deterministic AST mutation, fault/bug injection, or optional live LLM providers (Gemini, OpenAI, Anthropic).
+3. **Clint's 3-Step Verification Matrix (`verifier.py`, `sandbox.py`):** Executes every synthesized task across three disposable, secret-free sandboxes (Docker `--network=none --read-only` or isolated subprocess jail):
+   - **Pre-Check:** Clean base repository passes baseline tests.
+   - **Post-Check:** Reference patch + target tests pass together.
+   - **Revert-Check:** Reference patch reverted + target tests **fail** (proving the tests are non-tautological).
+4. **Control Plane API, Web Console & Durable Job Queue (`autoswe/api`, `autoswe/web`, `autoswe/jobs`, `autoswe/persistence`):** FastAPI REST API + SQLite WAL persistence + SHA-256 content-addressed artifact store + Emberline Web Console UI with immutable task versioning, reviewer approval gates, RBAC isolation (`eval_worker` cannot access reference patches), and audit ledger.
+5. **Isolated Evaluation & Export (`autoswe/evaluation`, `packager.py`, `hf_exporter.py`):** Evaluates external candidate patches strictly against pinned snapshots + test suites without exposing reference solutions, and exports SWE-bench JSON / Hugging Face JSONL datasets.
 
 ---
 
-## ⚖️ Clint's 3-Step Validation Matrix
+## Quick Start
 
-Every task generated by AutoSWE must strictly satisfy all three states:
+### 1. Installation
 
-| Step | State | Expected Status | Purpose |
-| :--- | :--- | :---: | :--- |
-| **Step 1: Pre-Check** | Original clean codebase | **PASS** | Proves the base repository has no pre-existing breakages. |
-| **Step 2: Post-Check** | Reference patch applied + tests added | **PASS** | Proves the solution is fully solvable and fulfills requirements. |
-| **Step 3: Revert-Check** | Reference patch reverted, tests retained | **FAIL** | Proves the test is valid and not a tautology (it fails when code is missing). |
-
----
-
-## 🎯 The 4 Task Archetypes (Meaningful Variation - 20% Score)
-
-AutoSWE avoids superficial text/color changes and generates 4 structurally diverse task types:
-
-1. **Feature Addition (`feature_addition`):** Implements dynamic business logic (e.g., Promotional voucher system with percentage & flat rules).
-2. **Edge-Case Bug Fix (`edge_case_bug_fix`):** Fixes race conditions and atomic all-or-nothing batch inventory reservations.
-3. **Data Validation (`data_validation`):** Enforces strict regex SKU formats and category whitelisting with `ValueError` guards.
-4. **Performance Optimization (`perf_optimization`):** High-throughput tiered pricing calculator.
-
----
-
-## ⚡ Quick Start
-
-### 1. Prerequisites
-- Python 3.10+
-- Git installed on system PATH
-- `pytest`, `pydantic`, `rich` installed
-
-### 2. Scan a Repository for Candidates
 ```bash
+pip install -r requirements.txt
+pip install -e .
+```
+
+### 2. Start the Production Control Plane & Web Console
+
+```bash
+python -m autoswe serve --host 127.0.0.1 --port 8000
+```
+
+- **Web Control Console:** `http://127.0.0.1:8000/`
+- **OpenAPI / Swagger Docs:** `http://127.0.0.1:8000/docs`
+- **Health & Readiness:** `http://127.0.0.1:8000/healthz` and `/readyz`
+- **Prometheus Metrics:** `http://127.0.0.1:8000/metrics`
+
+### 3. CLI Pipeline Commands
+
+```bash
+# Scan a repository for AST candidates
 python -m autoswe scan --repo ./target_repos/mini_ecommerce
-```
 
-### 3. Run the Full Factory & Generate Tasks
-```bash
+# Synthesize and 3-step verify 4 tasks
 python -m autoswe run --repo ./target_repos/mini_ecommerce --count 4 --output ./output_tasks
+
+# Run durable background job worker (decoupled queue mode)
+python -m autoswe worker --once
+
+# Run isolated candidate patch evaluation
+python -m autoswe eval --task-version <task_version_id> --patch ./candidate.diff
+
+# Export synthesized packages to Hugging Face SWE-bench JSONL
+python -m autoswe export-hf --tasks ./output_tasks --dest ./output_tasks/swe_bench_dataset.jsonl
+
+# Purge expired artifacts and staging dirs
+python -m autoswe janitor
 ```
 
-### 4. Run the Factory's Own Test Suite
+### 4. Docker Deployment
+
 ```bash
-pytest tests/
+cp .env.example .env
+# Edit .env with strong tokens and optional LLM API keys
+docker compose up --build -d
+```
+
+To also launch the legacy Streamlit dashboard on port `8501`:
+
+```bash
+docker compose --profile dashboard up --build -d
 ```
 
 ---
 
-## 📦 Output Task Package Structure (SWE-bench Compliant)
+## Security & RBAC
+
+- **Strict Bearer Authentication:** Set `AUTOSWE_AUTH_REQUIRED=true` and configure `AUTOSWE_ADMIN_TOKEN`, `AUTOSWE_REVIEWER_TOKEN`, `AUTOSWE_MEMBER_TOKEN`, and `AUTOSWE_EVAL_TOKEN` in `.env` for production deployments.
+- **Role Isolation:** `eval_worker` actors are blocked at both the service and artifact-store ACL layers from reading `REFERENCE_SOLUTION` blobs (`patch.diff`) or triggering curation/export endpoints.
+- **Path & Sandbox Guards:** Unified diffs are validated against path-traversal, symlinks, `.git` writes, and absolute paths before `git apply`. Untrusted repository execution runs with a strict `SAFE_ENV_ALLOWLIST` (never leaking host API keys or tokens).
+- **Secret Redaction:** API keys, bearer tokens, and URL credentials are scrubbed before database persistence and structured JSON logging.
+
+---
+
+## Testing
+
+```bash
+python -m pytest -v
+```
+
+---
+
+## Project Layout
 
 ```text
-output_tasks/
-├── task_051f7176/
-│   ├── instruction.md          # Clear specifications & acceptance criteria
-│   ├── metadata.json           # SWE-bench verified instance schema (FAIL_TO_PASS, PASS_TO_PASS)
-│   ├── validation_report.json  # Exit codes, timestamps & stdout/stderr logs
-│   ├── solution/
-│   │   └── patch.diff          # Reference implementation git diff
-│   └── tests/
-│       └── test_solution.py    # Isolated PyTest verification suite
-└── benchmark_summary.json      # Overall factory execution statistics
+autoswe-task-factory/
+├── autoswe/
+│   ├── api/            # FastAPI control plane endpoints, schemas & auth dependencies
+│   ├── artifacts/      # SHA-256 content-addressed artifact store with role ACLs
+│   ├── core/           # Domain service, state machines & structured errors
+│   ├── evaluation/     # Isolated candidate patch evaluation runner
+│   ├── jobs/           # SQLite-backed durable job orchestrator
+│   ├── observability/  # Structured JSON logging, secret redaction & metrics
+│   ├── persistence/    # SQLAlchemy ORM models & SQLite WAL session management
+│   ├── skills/         # Modular engineering audit & verification skills
+│   └── web/static/     # Emberline Control Plane Web Console (HTML/CSS/JS)
+├── target_repos/       # Built-in benchmark Python repositories
+├── tests/              # Pytest unit, API, pipeline & security hardening suites
+├── Dockerfile
+├── docker-compose.yml
+├── pyproject.toml
+└── requirements.txt
 ```
-
----
-
-## 🏆 Hackathon Alignment Checklist
-
-- [x] **Implementation & Repeatability (25%):** End-to-end execution with a single CLI command; 100% automated.
-- [x] **Validity & Evidence (25%):** Full mathematical 3-step proof logs attached to every task bundle.
-- [x] **Meaningful Variation (20%):** 4 distinct algorithmic archetypes.
-- [x] **Original Approach & Judgment (15%):** AST-based target extraction, safe subprocess isolation, and git diff sandboxing.
-- [x] **Practical Impact (15%):** SWE-bench standard export ready for benchmarking frontier LLMs.

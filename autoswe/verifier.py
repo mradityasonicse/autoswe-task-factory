@@ -1,121 +1,228 @@
-import subprocess
-import time
-import os
 from pathlib import Path
-from typing import Dict, Any, Tuple, List, Optional
-from .models import ValidationStepResult, ValidationMatrixReport, TaskRequirement, TaskSolution
+from typing import List
+
+from .models import (
+    FailureCategory,
+    TaskRequirement,
+    TaskSolution,
+    ValidationMatrixReport,
+    ValidationStepResult,
+)
+from .observability import get_logger, metrics
 from .patcher import CodePatcher
-from .skills.critic_self_heal import CriticSelfHealer
-from .env_detector import EnvironmentDetector
+from .sandbox import ExecutionSandbox, SandboxResult
+
+logger = get_logger("verifier")
+
+
+def classify_pytest_outcome(exit_code: int, stdout: str, stderr: str, stage: str) -> FailureCategory:
+    """Classifies pytest execution failures into machine-readable taxonomy categories.
+    Distinguishes real assertion/feature failures from setup/collection crashes or timeouts.
+    """
+    if exit_code == 0:
+        if stage == "revert":
+            return FailureCategory.REVERT_EXPECTED_FAILURE_MISSING
+        return FailureCategory.NONE
+
+    combined = f"{stdout}\n{stderr}"
+    if exit_code == 124 or "timed out" in combined.lower():
+        return FailureCategory.TIMEOUT
+    if "MemoryError" in combined or "Cannot allocate memory" in combined:
+        return FailureCategory.RESOURCE_LIMIT
+
+    is_syntax_or_setup = any(
+        marker in combined
+        for marker in ("SyntaxError", "IndentationError", "TabError", "ModuleNotFoundError", "INTERNALERROR")
+    )
+
+    if stage == "pre":
+        return FailureCategory.TEST_COLLECTION_ERROR if (exit_code == 2 or is_syntax_or_setup) else FailureCategory.BASELINE_REGRESSION
+
+    if stage == "post":
+        return FailureCategory.TEST_COLLECTION_ERROR if (exit_code == 2 or is_syntax_or_setup) else FailureCategory.PATCHED_ASSERTION_FAILURE
+
+    # Stage == "revert"
+    # Additive standalone function tests may raise `ImportError: cannot import name '<new_fn>'` at collection.
+    # That is a valid missing-feature failure, whereas SyntaxError / ModuleNotFoundError / other collection crashes are NOT.
+    if is_syntax_or_setup:
+        return FailureCategory.REVERT_SETUP_FAILURE
+    if exit_code == 2 and "cannot import name" not in combined:
+        return FailureCategory.REVERT_SETUP_FAILURE
+    return FailureCategory.NONE
+
 
 class MatrixVerifier:
-    """Implements Clint's 3-Step Validation Matrix in an isolated environment.
-    Guarantees mathematically verified tasks:
-    1. Pre-Check: Clean repo passes baseline tests (PASS)
-    2. Post-Check: Patch applied + test added passes all tests (PASS)
-    3. Revert-Check: Patch reverted, test fails (FAIL)
+    """Implements Clint's 3-Step Validation Matrix in completely isolated per-stage workspaces:
+    1. Pre-Check (Clean B): Baseline tests PASS
+    2. Post-Check (B + P + T): Patch applied + baseline & target tests PASS
+    3. Revert-Check (B + T, no P): Target tests FAIL for an intended feature assertion/missing symbol (NOT syntax/setup error)
     """
 
-    def __init__(self, repo_dir: str):
+    def __init__(self, repo_dir: str, timeout_sec: int = 30, prefer_docker: bool = False):
         self.repo_dir = Path(repo_dir).resolve()
-        self.patcher = CodePatcher(repo_dir)
-        self.env_detector = EnvironmentDetector(repo_dir)
+        self.timeout_sec = timeout_sec
+        self.sandbox = ExecutionSandbox(str(self.repo_dir), prefer_docker=prefer_docker)
+
+    def _discover_baseline_files(self, ws_repo: Path) -> List[str]:
+        tests_dir = ws_repo / "tests"
+        baseline_files: List[str] = []
+        if tests_dir.exists():
+            for f in sorted(tests_dir.glob("test_*.py")):
+                if not any(f.name.startswith(pfx) for pfx in ["test_task_", "test_bugfix_", "test_multifile_", "test_eval_"]):
+                    baseline_files.append(f"tests/{f.name}")
+        return baseline_files
+
+    def _run_stage(self, ws_repo: Path, step_name: str, test_args: List[str], stage: str) -> ValidationStepResult:
+        res: SandboxResult = self.sandbox.execute_test(
+            timeout_sec=self.timeout_sec,
+            workspace_dir=ws_repo,
+            extra_args=test_args,
+        )
+        failure_cat = classify_pytest_outcome(res.exit_code, res.stdout, res.stderr, stage=stage)
+        return ValidationStepResult(
+            step_name=step_name,
+            passed=res.passed,
+            exit_code=res.exit_code,
+            stdout=res.stdout,
+            stderr=res.stderr,
+            execution_time_sec=res.duration_sec,
+            failure_category=failure_cat,
+        )
+
+    def _apply_solution_to_workspace(self, ws_repo: Path, req: TaskRequirement, sol: TaskSolution) -> bool:
+        patcher = CodePatcher(str(ws_repo))
+        if "+" in req.target_file:
+            applied = patcher.apply_patch(sol.patch_diff)
+        else:
+            applied = patcher.apply_patch_file(req.target_file, sol.modified_content)
+        if not applied:
+            return False
+        patcher.write_test_file(sol.test_file_path, sol.test_code)
+        return True
 
     def verify_task(self, req: TaskRequirement, sol: TaskSolution) -> ValidationMatrixReport:
-        """Executes the full 3-step matrix."""
-        # Ensure clean state before starting
-        self.patcher.reset_clean()
+        """Executes the full 3-step matrix across 3 separate disposable workspaces."""
+        metrics.inc("verifier.runs_total")
 
-        # Step 1: Pre-check (Dynamically discover existing baseline tests in the repo)
-        tests_dir = self.repo_dir / "tests"
-        baseline_files = []
-        if tests_dir.exists():
-            for f in tests_dir.glob("test_*.py"):
-                if not any(f.name.startswith(pfx) for pfx in ["test_task_", "test_bugfix_", "test_multifile_"]):
-                    baseline_files.append(f"tests/{f.name}")
+        # ------------------------------------------------------------------
+        # Step 1: Pre-Check in clean disposable workspace B
+        # ------------------------------------------------------------------
+        with self.sandbox.create_disposable_workspace() as tmp_pre:
+            ws_pre = Path(tmp_pre) / "repo"
+            baseline_files = self._discover_baseline_files(ws_pre)
+            if baseline_files:
+                pre_result = self._run_stage(ws_pre, "Step 1: Baseline Pre-Check", baseline_files, stage="pre")
+            else:
+                pre_result = ValidationStepResult(
+                    step_name="Step 1: Baseline Pre-Check",
+                    passed=True,
+                    exit_code=0,
+                    stdout="No existing baseline tests found; baseline considered clean.",
+                    stderr="",
+                    execution_time_sec=0.0,
+                    failure_category=FailureCategory.NONE,
+                )
 
-        filter_str = " ".join(baseline_files) if baseline_files else ""
-        pre_result = self._run_pytest("Step 1: Baseline Pre-Check", test_filter=filter_str)
         if not pre_result.passed:
-            diag = CriticSelfHealer.diagnose_failure(pre_result.stderr, pre_result.stdout)
-            self.patcher.reset_clean()
+            metrics.inc("verifier.failed_pre_check")
+            cat = pre_result.failure_category or FailureCategory.BASELINE_REGRESSION
             return ValidationMatrixReport(
                 task_id=req.task_id,
                 pre_check=pre_result,
                 post_check=self._empty_step("Step 2: Post-Implementation Check"),
                 revert_check=self._empty_step("Step 3: Revert Negative Check"),
                 is_valid=False,
-                verdict_summary=f"FAILED: Baseline repo failed pre-check ({diag['error_type']}). {diag['suggested_fix']}"
+                failure_category=cat,
+                verdict_summary=f"FAILED ({cat.value}): Baseline repository failed pre-check.",
             )
 
-        # Step 2: Post-check with Autonomous Self-Healing Feedback Loop
-        if "+" in req.target_file:
-            self.patcher.apply_patch(sol.patch_diff)
-        else:
-            self.patcher.apply_patch_file(req.target_file, sol.modified_content)
-        self.patcher.write_test_file(sol.test_file_path, sol.test_code)
-
-        post_result = self._run_pytest("Step 2: Post-Implementation Check", test_filter=f"{sol.test_file_path}")
-        
-        # Self-healing attempt if failed
-        attempts = 0
+        # ------------------------------------------------------------------
+        # Step 2: Post-Check in fresh disposable workspace (B + P + T)
+        # ------------------------------------------------------------------
         healed_note = ""
-        while not post_result.passed and attempts < 2:
-            attempts += 1
-            diag = CriticSelfHealer.diagnose_failure(post_result.stderr, post_result.stdout)
-            
-            # Auto-healing action 1: Missing typing imports
-            if diag["error_type"] == "NAME_ERROR" and "typing" not in sol.modified_content:
-                sol.modified_content = "from typing import Dict, Any, List, Optional, Set, Tuple\n" + sol.modified_content
-                self.patcher.apply_patch_file(req.target_file, sol.modified_content)
-                post_result = self._run_pytest("Step 2: Post-Implementation Check (Healed Import)", test_filter=f"{sol.test_file_path}")
-                if post_result.passed:
-                    healed_note = " [Autonomously Healed: Missing Imports]"
-                    break
-            
-            # Auto-healing action 2: Missing __new__ instantiation in test
-            if diag["error_type"] == "TYPE_ERROR" and "_make_instance" not in sol.test_code:
-                sol.test_code = "def _make_instance(cls):\n    try: return cls()\n    except TypeError: return cls.__new__(cls)\n\n" + sol.test_code
-                self.patcher.write_test_file(sol.test_file_path, sol.test_code)
-                post_result = self._run_pytest("Step 2: Post-Implementation Check (Healed Instantiation)", test_filter=f"{sol.test_file_path}")
-                if post_result.passed:
-                    healed_note = " [Autonomously Healed: Constructor Type Guard]"
-                    break
-            break
+        with self.sandbox.create_disposable_workspace() as tmp_post:
+            ws_post = Path(tmp_post) / "repo"
+            if not self._apply_solution_to_workspace(ws_post, req, sol):
+                metrics.inc("verifier.failed_patch_apply")
+                err_step = ValidationStepResult(
+                    step_name="Step 2: Post-Implementation Check",
+                    passed=False,
+                    exit_code=1,
+                    stdout="",
+                    stderr="Patch path safety or git apply failed.",
+                    execution_time_sec=0.0,
+                    failure_category=FailureCategory.PATCH_APPLY_ERROR,
+                )
+                return ValidationMatrixReport(
+                    task_id=req.task_id,
+                    pre_check=pre_result,
+                    post_check=err_step,
+                    revert_check=self._empty_step("Step 3: Revert Negative Check"),
+                    is_valid=False,
+                    failure_category=FailureCategory.PATCH_APPLY_ERROR,
+                    verdict_summary="FAILED (PATCH_APPLY_ERROR): Patch failed safety validation or could not be applied.",
+                )
+
+            baseline_files = self._discover_baseline_files(ws_post)
+            post_targets = baseline_files + [sol.test_file_path]
+            post_result = self._run_stage(ws_post, "Step 2: Post-Implementation Check", post_targets, stage="post")
+
+            # Bounded self-healing loop (imports / constructor guard)
+            if not post_result.passed:
+                combined = f"{post_result.stderr}\n{post_result.stdout}"
+                patcher = CodePatcher(str(ws_post))
+                if "NameError" in combined and "typing" not in sol.modified_content and "+" not in req.target_file:
+                    orig_file = (self.repo_dir / req.target_file).read_text(encoding="utf-8")
+                    sol.modified_content = "from typing import Dict, Any, List, Optional, Set, Tuple\n" + sol.modified_content
+                    sol.patch_diff = patcher.create_unified_diff(req.target_file, orig_file, sol.modified_content)
+                    patcher.apply_patch_file(req.target_file, sol.modified_content)
+                    post_result = self._run_stage(ws_post, "Step 2: Post-Implementation Check (Healed Import)", post_targets, stage="post")
+                    if post_result.passed:
+                        healed_note = " [Autonomously Healed: Missing Imports]"
+                elif "TypeError" in combined and "_make_instance" not in sol.test_code:
+                    sol.test_code = (
+                        "def _make_instance(cls):\n    try: return cls()\n    except TypeError: return cls.__new__(cls)\n\n"
+                        + sol.test_code
+                    )
+                    patcher.write_test_file(sol.test_file_path, sol.test_code)
+                    post_result = self._run_stage(ws_post, "Step 2: Post-Implementation Check (Healed Instantiation)", post_targets, stage="post")
+                    if post_result.passed:
+                        healed_note = " [Autonomously Healed: Constructor Type Guard]"
 
         if not post_result.passed:
-            diag = CriticSelfHealer.diagnose_failure(post_result.stderr, post_result.stdout)
-            self.patcher.reset_clean()
+            metrics.inc("verifier.failed_post_check")
+            cat = post_result.failure_category or FailureCategory.PATCHED_ASSERTION_FAILURE
             return ValidationMatrixReport(
                 task_id=req.task_id,
                 pre_check=pre_result,
                 post_check=post_result,
                 revert_check=self._empty_step("Step 3: Revert Negative Check"),
                 is_valid=False,
-                verdict_summary=f"FAILED: Solution failed tests in Step 2 ({diag['error_type']}). {diag['suggested_fix']}"
+                failure_category=cat,
+                verdict_summary=f"FAILED ({cat.value}): Solution failed baseline or target tests in Step 2.",
             )
 
-        # Step 3: Revert Negative Check
-        # Revert the code change, KEEP the test file
-        if "+" in req.target_file:
-            for tf in req.target_file.split("+"):
-                self.patcher.revert_file(tf.strip())
-        else:
-            self.patcher.revert_file(req.target_file)
-        revert_run = self._run_pytest("Step 3: Revert Negative Check", test_filter=f"{sol.test_file_path}")
+        # ------------------------------------------------------------------
+        # Step 3: Revert-Check in fresh disposable workspace (B + T, no P)
+        # ------------------------------------------------------------------
+        with self.sandbox.create_disposable_workspace() as tmp_revert:
+            ws_revert = Path(tmp_revert) / "repo"
+            CodePatcher(str(ws_revert)).write_test_file(sol.test_file_path, sol.test_code)
+            revert_run = self._run_stage(ws_revert, "Step 3: Revert Negative Check", [sol.test_file_path], stage="revert")
 
-        # In Step 3, the test MUST FAIL to prove the test is not a dummy/tautology!
-        revert_passed_expected_failure = (not revert_run.passed) and (revert_run.exit_code != 0)
-
-        # Clean up temporary test file and reset
-        self.patcher.reset_clean()
+        revert_cat = revert_run.failure_category or FailureCategory.NONE
+        # Step 3 succeeds ONLY when tests fail (exit_code != 0) AND failure is NOT a syntax/setup/timeout crash
+        revert_passed_expected_failure = (not revert_run.passed) and (revert_run.exit_code != 0) and (revert_cat == FailureCategory.NONE)
 
         is_valid = pre_result.passed and post_result.passed and revert_passed_expected_failure
-        verdict = (
-            "VERIFIED: 100% Valid Task Package! (Pre: PASS, Post: PASS, Revert: EXPECTED FAIL)"
-            if is_valid
-            else "FAILED: Test did not fail after reverting code patch (Test was ineffective or tautological)."
-        )
+        final_cat = FailureCategory.NONE if is_valid else (revert_cat if revert_cat != FailureCategory.NONE else FailureCategory.REVERT_EXPECTED_FAILURE_MISSING)
+
+        if is_valid:
+            metrics.inc("verifier.verified_tasks")
+            verdict = f"VERIFIED: 100% Valid Task Package! (Pre: PASS, Post: PASS, Revert: EXPECTED FAIL){healed_note}"
+        else:
+            metrics.inc("verifier.failed_revert_check")
+            verdict = f"FAILED ({final_cat.value}): Revert check did not prove test validity."
 
         return ValidationMatrixReport(
             task_id=req.task_id,
@@ -127,53 +234,13 @@ class MatrixVerifier:
                 exit_code=revert_run.exit_code,
                 stdout=revert_run.stdout,
                 stderr=revert_run.stderr,
-                execution_time_sec=revert_run.execution_time_sec
+                execution_time_sec=revert_run.execution_time_sec,
+                failure_category=revert_cat,
             ),
             is_valid=is_valid,
-            verdict_summary=verdict
+            failure_category=final_cat,
+            verdict_summary=verdict,
         )
-
-    def _run_pytest(self, step_name: str, test_filter: str = "") -> ValidationStepResult:
-        start_t = time.time()
-        cmd = ["python", "-m", "pytest", "-q"]
-        if test_filter:
-            cmd.extend(test_filter.split())
-
-        # Configure PYTHONPATH from EnvironmentDetector
-        env_meta = self.env_detector.inspect()
-        env = os.environ.copy()
-        current_pp = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = f"{env_meta['pythonpath_env']}{os.pathsep}{current_pp}" if current_pp else env_meta['pythonpath_env']
-
-        try:
-            res = subprocess.run(
-                cmd,
-                cwd=str(self.repo_dir),
-                env=env,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=30
-            )
-            elapsed = time.time() - start_t
-            return ValidationStepResult(
-                step_name=step_name,
-                passed=(res.returncode == 0),
-                exit_code=res.returncode,
-                stdout=res.stdout,
-                stderr=res.stderr,
-                execution_time_sec=round(elapsed, 3)
-            )
-        except Exception as e:
-            elapsed = time.time() - start_t
-            return ValidationStepResult(
-                step_name=step_name,
-                passed=False,
-                exit_code=999,
-                stdout="",
-                stderr=str(e),
-                execution_time_sec=round(elapsed, 3)
-            )
 
     def _empty_step(self, name: str) -> ValidationStepResult:
         return ValidationStepResult(
@@ -182,5 +249,6 @@ class MatrixVerifier:
             exit_code=-1,
             stdout="",
             stderr="Step skipped due to previous failure",
-            execution_time_sec=0.0
+            execution_time_sec=0.0,
+            failure_category=FailureCategory.NONE,
         )

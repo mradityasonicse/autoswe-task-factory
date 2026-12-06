@@ -1,10 +1,13 @@
 import os
 import sys
 from pathlib import Path
-from typing import Dict, Any, List, Optional
+from typing import Any, Dict, List
+
 
 class EnvironmentDetector:
-    """Detects repository structure, source roots, test configurations, and sets up PYTHONPATH."""
+    """Statically detects repository layout, Python manifests, test runners, and PYTHONPATH.
+    Never executes untrusted repository code or mutates the source repository during inspection.
+    """
 
     def __init__(self, repo_dir: str):
         self.repo_dir = Path(repo_dir).resolve()
@@ -12,27 +15,78 @@ class EnvironmentDetector:
     def inspect(self) -> Dict[str, Any]:
         has_src = (self.repo_dir / "src").is_dir()
         has_tests = (self.repo_dir / "tests").is_dir() or (self.repo_dir / "test").is_dir()
-        
-        # Discover package directories
+
         source_roots = [str(self.repo_dir)]
         if has_src:
             source_roots.append(str(self.repo_dir / "src"))
         if (self.repo_dir / "app").is_dir():
             source_roots.append(str(self.repo_dir / "app"))
 
-        # Find all python package subfolders with __init__.py
-        for p in self.repo_dir.iterdir():
+        for p in sorted(self.repo_dir.iterdir()):
             if p.is_dir() and not p.name.startswith(".") and (p / "__init__.py").exists():
-                source_roots.append(str(p))
+                if str(p) not in source_roots:
+                    source_roots.append(str(p))
 
-        # Ensure tests directory exists for task verification
-        tests_dir = self.repo_dir / "tests"
-        if not tests_dir.exists():
-            tests_dir.mkdir(parents=True, exist_ok=True)
-            # Add conftest to wire source_roots into sys.path
-            conftest_path = tests_dir / "conftest.py"
-            if not conftest_path.exists():
-                conftest_content = f"""import sys
+        manifests: List[str] = []
+        for candidate in ("pyproject.toml", "requirements.txt", "setup.py", "setup.cfg", "pytest.ini", "tox.ini"):
+            if (self.repo_dir / candidate).is_file():
+                manifests.append(candidate)
+
+        py_files = [
+            p for p in self.repo_dir.rglob("*.py")
+            if not any(part.startswith(".") or part in {"venv", ".venv", "node_modules", "__pycache__"} for part in p.parts)
+        ]
+
+        python_version_hint = f"{sys.version_info.major}.{sys.version_info.minor}"
+        pyproject_path = self.repo_dir / "pyproject.toml"
+        if pyproject_path.is_file():
+            text = pyproject_path.read_text(encoding="utf-8", errors="ignore")
+            if "requires-python" in text:
+                for line in text.splitlines():
+                    if "requires-python" in line:
+                        python_version_hint = line.split("=", 1)[-1].strip().strip('"').strip("'")
+                        break
+
+        unsupported_reasons: List[str] = []
+        if not py_files:
+            unsupported_reasons.append("No Python source files detected in repository.")
+
+        confidence = 0.4
+        if py_files:
+            confidence += 0.25
+        if has_tests:
+            confidence += 0.2
+        if manifests:
+            confidence += 0.15
+        confidence = round(min(confidence, 1.0), 2)
+
+        return {
+            "repo_name": self.repo_dir.name,
+            "runtime_name": "python",
+            "runtime_version": python_version_hint,
+            "has_src": has_src,
+            "has_tests": has_tests,
+            "manifests": manifests,
+            "candidate_test_commands": [
+                ["python", "-m", "pytest", "-q"],
+                ["pytest", "-q"],
+            ],
+            "recommended_test_command": ["python", "-m", "pytest", "-q"],
+            "confidence": confidence,
+            "supported": len(unsupported_reasons) == 0,
+            "unsupported_reasons": unsupported_reasons,
+            "source_roots": source_roots,
+            "pythonpath_env": os.pathsep.join(source_roots),
+        }
+
+    @staticmethod
+    def ensure_test_harness(workspace_dir: Path) -> None:
+        """Creates tests/conftest.py inside a disposable execution workspace only."""
+        tests_dir = workspace_dir / "tests"
+        tests_dir.mkdir(parents=True, exist_ok=True)
+        conftest_path = tests_dir / "conftest.py"
+        if not conftest_path.exists():
+            conftest_content = """import sys
 from pathlib import Path
 repo_root = Path(__file__).parent.parent
 sys.path.insert(0, str(repo_root))
@@ -41,13 +95,4 @@ for sub in ["src", "app", "lib"]:
     if cand.is_dir():
         sys.path.insert(0, str(cand))
 """
-                with open(conftest_path, "w", encoding="utf-8") as f:
-                    f.write(conftest_content)
-
-        return {
-            "repo_name": self.repo_dir.name,
-            "has_src": has_src,
-            "has_tests": has_tests,
-            "source_roots": source_roots,
-            "pythonpath_env": os.pathsep.join(source_roots)
-        }
+            conftest_path.write_text(conftest_content, encoding="utf-8")

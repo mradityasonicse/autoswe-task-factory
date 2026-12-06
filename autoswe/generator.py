@@ -14,15 +14,35 @@ class TaskSynthesizer:
     and real-time live LLM (Gemini) generation with autonomous self-healing.
     """
 
-    def __init__(self, repo_dir: str, api_key: Optional[str] = None, model: str = "gemini-2.0-flash"):
+    def __init__(
+        self,
+        repo_dir: str,
+        api_key: Optional[str] = None,
+        model: str = "gemini-2.0-flash",
+        provider: str = "gemini",
+    ):
         self.repo_dir = Path(repo_dir).resolve()
-        self.api_key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        self.provider = (provider or "gemini").lower().strip()
+        self.api_key = api_key or self._resolve_env_key(self.provider)
         self.model = model
         self.patcher = CodePatcher(repo_dir)
         self.ast_mutator = UniversalASTMutator(repo_dir)
         self.bug_injector = BugInjectionEngine(repo_dir)
         self.multi_file_mutator = MultiFileASTMutator(repo_dir)
-        self.gemini_synthesizer = GeminiTaskSynthesizer(repo_dir, api_key=self.api_key, model=self.model)
+        self.gemini_synthesizer = GeminiTaskSynthesizer(
+            repo_dir,
+            api_key=self.api_key,
+            model=self.model,
+            provider=self.provider,
+        )
+
+    @staticmethod
+    def _resolve_env_key(provider: str) -> Optional[str]:
+        if provider == "openai":
+            return os.environ.get("OPENAI_API_KEY")
+        if provider == "anthropic":
+            return os.environ.get("ANTHROPIC_API_KEY")
+        return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
 
     def generate_llm_task(
         self,

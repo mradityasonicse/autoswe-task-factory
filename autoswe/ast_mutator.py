@@ -28,7 +28,7 @@ class UniversalASTMutator:
         """Injects code cleanly into class body or module level."""
         lines = orig_content.splitlines()
         insert_idx = len(lines)
-        if symbol.line_end and 0 < symbol.line_end <= len(lines):
+        if is_method and symbol.line_end and 0 < symbol.line_end <= len(lines):
             insert_idx = symbol.line_end
 
         indented_lines = []
@@ -41,15 +41,18 @@ class UniversalASTMutator:
             else:
                 indented_lines.append("")
 
-        # Ensure typing imports exist
+        # Ensure typing imports exist, placed cleanly after any `from __future__ import ...`
         needed = ["Dict", "Any", "Optional", "List"]
         missing = [imp for imp in needed if imp not in orig_content]
-        prefix = ""
-        if missing:
-            prefix = f"from typing import {', '.join(missing)}\n"
-
         result_lines = lines[:insert_idx] + [""] + indented_lines + [""] + lines[insert_idx:]
-        return prefix + "\n".join(result_lines) + "\n"
+        if missing:
+            import_line = f"from typing import {', '.join(missing)}"
+            insert_import_at = 0
+            for idx, ln in enumerate(result_lines):
+                if ln.strip().startswith("from __future__ import"):
+                    insert_import_at = idx + 1
+            result_lines.insert(insert_import_at, import_line)
+        return "\n".join(result_lines) + "\n"
 
     def mutate_symbol(self, symbol: CodeSymbol, archetype: TaskArchetype) -> Tuple[TaskRequirement, TaskSolution]:
         """Synthesizes a task requirement and verifiable solution matching the symbol and archetype."""

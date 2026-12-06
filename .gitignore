@@ -4,6 +4,9 @@ __pycache__/
 *.so
 .Python
 env/
+venv/
+.venv/
+.env
 build/
 develop-eggs/
 dist/
@@ -21,5 +24,9 @@ wheels/
 *.egg
 .pytest_cache/
 output_tasks/
-.streamlit/
 workspace_repos/
+data/
+*.db
+*.db-wal
+*.db-shm
+.streamlit/
