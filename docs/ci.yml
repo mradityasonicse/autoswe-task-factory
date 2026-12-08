@@ -1,0 +1,50 @@
+name: AutoSWE CI Verification Matrix
+
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+    branches: [ master, main ]
+
+jobs:
+  test-and-verify:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -e .
+
+      - name: Run Full PyTest Suite
+        run: |
+          python -m pytest -v
+
+      - name: Verify FastAPI Control Plane & Static Console Smoke
+        run: |
+          python -c "from fastapi.testclient import TestClient; from autoswe.api.app import app; c = TestClient(app); assert c.get('/healthz').status_code == 200; assert c.get('/readyz').status_code == 200; assert c.get('/').status_code == 200; print('Control Plane Smoke OK')"
+
+      - name: Run CLI Synthesis Verification on Multi-Repos
+        run: |
+          python -m autoswe run --repo ./target_repos/data_pipeline_engine --count 2
+          python -m autoswe run --repo ./target_repos/secure_auth_vault --count 2
+          python -m autoswe run --repo ./target_repos/algorithmic_graph_service --count 2
+
+      - name: Verify Harbor v0.25.x Export & 20-Point Structural Lint
+        run: |
+          python -m autoswe harbor --repo ./target_repos/mini_ecommerce --count 2 --output ./output_tasks/harbor_packages
+          for pkg in ./output_tasks/harbor_packages/*/; do
+            python -m autoswe lint --path "$pkg"
+          done
